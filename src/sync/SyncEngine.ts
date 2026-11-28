@@ -95,6 +95,8 @@ interface SyncEngineOptions {
   readAppPassword?: AppPasswordReader;
   pluginDir: string;
   configDir: string;
+  /** Host policy: a fresh device must explicitly choose its first full sync or remote mirror. */
+  isInitialSyncPending?: () => boolean;
   // Host-owned predicate for this device's active log files, which must stay out of sync (docs/spec.md §9.1).
   isActiveLogFile?: (path: string) => boolean;
   // True while the user is typing into `path`. Consulted before any REMOTE -> LOCAL write, because writing under the cursor
@@ -301,7 +303,8 @@ export class SyncEngine {
       connect: () => this.connection(),
       renameTracker: () => this.getOrCreateRenameTracker(),
       isBlockedByWifiOnly: () => this.isBlockedByWifiOnly(),
-      isSyncRunning: () => this.running,
+      isInitialSyncPending: opts.isInitialSyncPending,
+      isSyncRunning: () => this.running || this.opts.isInitialSyncPending?.() === true,
       processFile: (remote, summary) => this.processFileWithRetry(remote, summary),
       queueRetry: (p) => { this.retryQueue.push(p); },
       conflictEncounters: () => this.conflictEncounters,
@@ -407,6 +410,10 @@ export class SyncEngine {
   }
 
   async syncManual(opts: { manual?: boolean } = {}): Promise<void> {
+    if (opts.manual !== true && this.opts.isInitialSyncPending?.()) {
+      void this.opts.logger?.log('sync: paused — choose Sync now or Mirror from remote for this device');
+      return;
+    }
     // Mobile has no status bar; NoticeStatusBar surfaces state there. The early returns below need explicit
     // notices because they exit before any toast exists.
     void this.opts.logger?.log(`sync: start (manual=${opts.manual === true})`);
@@ -482,6 +489,10 @@ export class SyncEngine {
       this.opts.stateDB.setLastSyncTime(Date.now());
       this.finishPluginSession(summary);
       await this.persistAfterSession();
+      if (manual && !this.cancelled && summary.errorCount === 0) {
+        try { await this.confirmInitialSync(); }
+        catch (err) { this.recordError(summary, '', err); }
+      }
       const conflictCount = this.opts.stateDB.countConflicted();
       this.opts.statusBar.setSyncComplete(
         summary.uploadedCount, summary.downloadedCount,
@@ -685,10 +696,19 @@ export class SyncEngine {
   }
 
   // Uses the already-resolved client: apply always follows a plan, and planRemoteMirror is what connects.
-  applyRemoteMirror(
+  async applyRemoteMirror(
     plan: MirrorPlan, onProgress?: (done: number, total: number) => void,
   ): Promise<MirrorResult> {
-    return this.mirror.applyRemoteMirror(this.client!, plan, onProgress);
+    const result = await this.mirror.applyRemoteMirror(this.client!, plan, onProgress);
+    if (plan.ok && result.errors.length === 0) {
+      try { await this.confirmInitialSync(); }
+      catch (err) { result.errors.push({ path: '(state save)', message: (err as Error).message }); }
+    }
+    return result;
+  }
+
+  private async confirmInitialSync(): Promise<void> {
+    if (this.opts.isInitialSyncPending?.()) await this.opts.stateDB.confirmInitialSync();
   }
 
   getLastSessionSummary(): SyncSessionSummary | null {
@@ -789,7 +809,7 @@ export class SyncEngine {
     new Notice('The vault folder was missing on the server. It has been re-created and this vault is being re-uploaded from this device.', 8000);
     // Reset rather than force-upload: the first-run path already uploads every local file and MKCOLs every local folder
     // against an empty remote.
-    await this.opts.stateDB.reset();
+    await this.opts.stateDB.reset(false);
     await this.initialSync(summary);
   }
 

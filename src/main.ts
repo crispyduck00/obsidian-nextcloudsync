@@ -538,6 +538,9 @@ export default class ObsidianNextcloudsync extends Plugin {
     this.localAdapter = localAdapter;
     const stateDB = new StateDB(this.app.vault.adapter, pluginDir, this.settings.deviceId);
     await stateDB.load();
+    if (stateDB.isInitialSyncPending()) {
+      new Notice('Automatic sync is paused. Start the first sync or mirror from the remote manually.', 8000);
+    }
     // Last-synced bodies (merge base) for 3-way conflict merges; a separate file.
     const baseStore = new MergeBaseStore(this.app.vault.adapter, pluginDir, this.settings.deviceId);
     await baseStore.load();
@@ -563,6 +566,7 @@ export default class ObsidianNextcloudsync extends Plugin {
     const webdavFactory = new WebDAVFactory(this.app, this.settings, readAppPassword, (m) => void this.logger.log(`net: ${m}`));
 
     this.syncEngine = new SyncEngine({
+      isInitialSyncPending: () => stateDB.isInitialSyncPending(),
       app: this.app,
       settings: this.settings,
       localAdapter,
