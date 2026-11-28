@@ -950,7 +950,7 @@ export class SyncEngine {
       this.opts.stateDB.setLastSyncTime(Date.now());
       this.finishPluginSession(summary);
       await this.persistAfterSession();
-      if (manual && !this.cancelled && summary.errorCount === 0 && summary.oversizeSkippedPaths.size === 0) {
+      if (manual && !this.cancelled && summary.errorCount === 0) {
         try { await this.confirmInitialSync(); }
         catch (err) { this.recordError(summary, '', err); }
       }

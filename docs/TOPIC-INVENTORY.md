@@ -19,7 +19,7 @@ The exact integrated set is established by Git ancestry and the candidate, not b
 | `fixes/conflict-marker-state` | `c7fc1a5d2beb4c13f51f732d1d5deb74cd340f92` | #8 |
 | `fixes/guard-local-download` | `6a15b511b5dcfd6470e8fc70ff104acff5a68b91` | #33 |
 | `fixes/guarded-folder-reconciliation` | `c1b6d36a84f45edb9bf8d8bd6e8914c08c586b81` | #36 |
-| `fixes/initial-manual-sync` | `3fa964334c8731e4a3a3601ab678ce99228161cd` | #44 |
+| `fixes/initial-manual-sync` | `4281206254a20fd9fc60f0f64f3fa92b8b59408a` | #44 |
 | `fixes/local-vault-availability` | `6ad8e13df168d706ca34a85ac2c73d6a420e3692` | #37 |
 | `fixes/optional-settings-mockup-test` | `b2d9524ee1ffc0d4d8335631d7db890e6a24816f` | #9 |
 | `fixes/oversize-root-etag` | `4908a8551a90741c00208612edb88ee716bf98a9` | #32 |

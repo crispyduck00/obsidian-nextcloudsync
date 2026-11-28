@@ -206,4 +206,13 @@ describe('manual first sync', () => {
     await w.manual();
     expect((await reloaded(w.stateStorage)).isInitialSyncPending()).toBe(false);
   });
+
+  test('an intentional size skip does not permanently block automatic sync', async () => {
+    const w = await buildOversizeWorld({ manualInitialSync: true, local: [['Large.bin', 'x'.repeat(2048)]] });
+    await w.manual();
+    expect(w.engine.getLastSessionSummary()!.errorCount).toBe(0);
+    expect(w.engine.getLastSessionSummary()!.oversizeSkippedPaths.has('Large.bin')).toBe(true);
+    expect(w.client.uploadFile).not.toHaveBeenCalled();
+    expect((await reloaded(w.stateStorage)).isInitialSyncPending()).toBe(false);
+  });
 });
