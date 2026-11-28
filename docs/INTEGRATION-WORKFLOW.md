@@ -6,7 +6,7 @@
 
 **RC20 adds only the manual-first setup gate requested after the RC19 device-copy test.** A newly configured device without usable sync state does not run automatic full or Watch operations until a successful manual Sync now or Mirror from remote. There is no setup wizard or mirror-to-remote feature. Existing conflict strategies remain unchanged.
 
-The independent fix is `fixes/initial-manual-sync`, head `3fa964334c8731e4a3a3601ab678ce99228161cd` (Draft PR #44), directly on pristine upstream 1.0.18. The maintained selection is now 29 topics: six features, twenty-two fixes and the fork-documentation topic. Push and activity-gate adaptations are composed in the integration; four integration-only tests cover full/targeted Push, Watch recovery and the periodic timer.
+The independent fix is `fixes/initial-manual-sync`, head `4281206254a20fd9fc60f0f64f3fa92b8b59408a` (Draft PR #44), directly on pristine upstream 1.0.18. The maintained selection is now 29 topics: six features, twenty-two fixes and the fork-documentation topic. Push and activity-gate adaptations are composed in the integration; four integration-only tests cover full/targeted Push, Watch recovery and the periodic timer.
 
 Local validation completed before an execution-environment interruption: 77 focused upstream cases passed; the RC19 integration passed 3,842 unit cases with six existing optional skips, plus four additional Push/timer cases. Build, source/unit type checks, lint and secret scans passed. Frozen public-source CI is required before accepting the RC20 package; its workflow uploads the full result JSON, report and package hashes. No new real-Nextcloud replay or physical-device test is claimed for this setup-only patch.
 
