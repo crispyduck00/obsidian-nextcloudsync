@@ -159,6 +159,10 @@ If the Vault on the second device is **not** empty, back it up first. The first 
 
 ## FAQ
 
+**Why does a newly configured device not sync automatically?**
+
+Until its first successful **Sync now** or **Mirror from remote**, a device without usable sync state pauses automatic sync, including file-change sync. For an additional device, use **Mirror from remote** to adopt the existing server contents; a normal **Sync now** reconciles both sides and may upload newer local default settings. A failed or cancelled initial run stays paused. Existing devices with valid sync state keep their normal behaviour. Copy only `main.js`, `manifest.json` and `styles.css` when installing on another device: copying the entire plugin folder also copies the device identity and sync state, so it is treated as an existing device.
+
 **Can I use a scoped Nextcloud Public Link Share instead of granting full account access?**
 
 Yes. If you'd rather not hand the plugin an app password with full account access, you can share a single directory as a **Public Link Share with username/password** on the Nextcloud side, then point the plugin at it:

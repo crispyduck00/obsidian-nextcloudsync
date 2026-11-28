@@ -188,6 +188,8 @@ export interface DirState {
 
 export interface SyncState {
   deviceId: string;
+  /** New/reset devices wait for a successful manual sync or remote mirror. */
+  initialSyncPending?: boolean;
   lastSyncTime: number;
   syncToken: string | null;
   files: Record<string, FileState>;
