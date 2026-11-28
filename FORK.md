@@ -176,6 +176,10 @@ While testing the faster paths, several small edge cases were isolated into inde
 
 Each of these remains documented in its own Draft PR.
 
+### Manual first sync on a new device
+
+A newly configured device without usable sync state pauses automatic sync until its first successful **Sync now** or **Mirror from remote**. Use the mirror to adopt an existing server configuration; normal Sync now retains the current bidirectional conflict rules. Failed or cancelled initial attempts remain paused after restart. Existing devices keep their normal behaviour. Copy only the three distributable plugin files to a new device: a copied complete state is still treated as an existing device. [Implementation and scope](docs/topics/fixes-initial-manual-sync.md).
+
 ## Multi-user and shared-folder use
 
 The fork is primarily used with several Obsidian clients and multiple Nextcloud users.
