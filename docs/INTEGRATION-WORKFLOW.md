@@ -4,6 +4,18 @@
 
 ## Current candidate status
 
+**RC20 adds only the manual-first setup gate requested after the RC19 device-copy test.** A newly configured device without usable sync state does not run automatic full or Watch operations until a successful manual Sync now or Mirror from remote. There is no setup wizard or mirror-to-remote feature. Existing conflict strategies remain unchanged.
+
+The independent fix is `fixes/initial-manual-sync`, head `3fa964334c8731e4a3a3601ab678ce99228161cd` (Draft PR #44), directly on pristine upstream 1.0.18. The maintained selection is now 29 topics: six features, twenty-two fixes and the fork-documentation topic. Push and activity-gate adaptations are composed in the integration; four integration-only tests cover full/targeted Push, Watch recovery and the periodic timer.
+
+Local validation completed before an execution-environment interruption: 77 focused upstream cases passed; the RC19 integration passed 3,842 unit cases with six existing optional skips, plus four additional Push/timer cases. Build, source/unit type checks, lint and secret scans passed. Frozen public-source CI is required before accepting the RC20 package; its workflow uploads the full result JSON, report and package hashes. No new real-Nextcloud replay or physical-device test is claimed for this setup-only patch.
+
+Install only `main.js`, `manifest.json` and `styles.css` when updating an existing test device. Preserve its state and credentials. On a fresh device, copy only those distributable files, sign in, select the desired config/plugin scope, then manually choose Mirror from remote to adopt the server contents or Sync now to reconcile both sides. A complete copied valid state remains an existing device, and later scope activation has no new setup flow. The standalone repository, stable release and RC19 archive remain unchanged.
+
+[Setup fix](topics/fixes-initial-manual-sync.md) · [Selected topics](TOPIC-INVENTORY.md)
+
+## RC19 validation history
+
 **RC19 passed the daily-use follow-up and is ready for a controlled test-vault run. RC18 and earlier candidates are withdrawn.** The follow-up found one additional RC18 composition defect: after the first upload created and recorded a new parent, the earlier directory listing made a later sibling look inaccessible. The sibling stayed local with a visible error; there was no demonstrated data loss.
 
 The correction stays in `fixes/guarded-folder-reconciliation`, head `c1b6d36a84f45edb9bf8d8bd6e8914c08c586b81` (Draft PR #36), independently based on pristine upstream 1.0.18. It snapshots the missing tracked parents before upload workers run. Current parent identity/access and conditional file writes remain guarded. The runtime delta from RC18 is one file, five added lines and one removed line. No dependency, setting, queue or scheduler was added.
