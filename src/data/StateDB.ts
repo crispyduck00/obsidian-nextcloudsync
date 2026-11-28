@@ -24,7 +24,7 @@ export class StateDB {
   ) {
     this.statePath = `${pluginDir}/state-${deviceId}.json`;
     this.tmpPath = this.statePath + STATEDB_TMP_SUFFIX;
-    this.state = { deviceId, lastSyncTime: 0, syncToken: null, files: {}, directories: {} };
+    this.state = { deviceId, initialSyncPending: true, lastSyncTime: 0, syncToken: null, files: {}, directories: {} };
   }
 
   async load(): Promise<void> {
@@ -42,6 +42,9 @@ export class StateDB {
       const parsed = JSON.parse(raw) as SyncState;
       this.state = parsed;
       if (!this.state.directories) this.state.directories = {}; // pre-DP v1 state file
+      // Preserve established legacy devices, including an empty vault after a completed sync.
+      this.state.initialSyncPending ??= !this.state.lastSyncTime && !this.state.syncToken
+        && Object.keys(this.state.files).length === 0 && Object.keys(this.state.directories).length === 0;
       // Old versions can reconstruct an incomplete listing, including after a downgrade. Keep their
       // file/directory bases, but do a real scan before trusting a root listing (docs/spec.md §8a.5).
       if (this.state.remoteRootEtag !== undefined) this.setRemoteRootEtag(null);
@@ -69,6 +72,21 @@ export class StateDB {
   // Concurrent callers are serialized: exists -> remove -> rename is not atomic, so interleaved saves would race into ENOENT.
   save(): Promise<void> {
     return this.saveMutex.run(() => this.doSave());
+  }
+
+  isInitialSyncPending(): boolean {
+    return this.state.initialSyncPending === true;
+  }
+
+  async confirmInitialSync(): Promise<void> {
+    if (!this.isInitialSyncPending()) return;
+    this.state.initialSyncPending = false;
+    try {
+      await this.save();
+    } catch (err) {
+      this.state.initialSyncPending = true;
+      throw err;
+    }
   }
 
   // Coalesces watch-mode saves into one write. Crash window: at most SAVE_DEBOUNCE_MS of un-persisted watch ops,
@@ -262,13 +280,13 @@ export class StateDB {
   }
 
   // Keeps deviceId; cancels any pending debounced save first so it cannot resurrect the old state.
-  async reset(): Promise<void> {
+  async reset(requireManualSync = true): Promise<void> {
     this.fileIdentityGeneration++;
     if (this.saveTimer !== null) {
       window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    this.state = { deviceId: this.state.deviceId, lastSyncTime: 0, syncToken: null, files: {} };
+    this.state = { deviceId: this.state.deviceId, initialSyncPending: requireManualSync || this.isInitialSyncPending(), lastSyncTime: 0, syncToken: null, files: {} };
     this.fileIdIndex.clear();
     this.rootListingGeneration++;
     await this.save();
@@ -278,7 +296,7 @@ export class StateDB {
   static async resetFile(adapter: DataAdapter, pluginDir: string, deviceId: string): Promise<void> {
     const statePath = `${pluginDir}/state-${deviceId}.json`;
     const tmpPath = statePath + STATEDB_TMP_SUFFIX;
-    const initial: SyncState = { deviceId, lastSyncTime: 0, syncToken: null, files: {} };
+    const initial: SyncState = { deviceId, initialSyncPending: true, lastSyncTime: 0, syncToken: null, files: {} };
     await adapter.write(tmpPath, JSON.stringify(initial));
     if (await adapter.exists(statePath)) {
       await adapter.remove(statePath);

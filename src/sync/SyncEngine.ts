@@ -115,6 +115,8 @@ interface SyncEngineOptions {
   readAppPassword?: AppPasswordReader;
   pluginDir: string;
   configDir: string;
+  /** Host policy: a fresh device must explicitly choose its first full sync or remote mirror. */
+  isInitialSyncPending?: () => boolean;
   /** The host probes the installed plugin folder inside the vault. */
   isLocalVaultAvailable?: () => Promise<boolean>;
   /** Pause ordinary sync while the host plans or applies a remote mirror. */
@@ -415,7 +417,8 @@ export class SyncEngine {
       retryFileRename: (client, _source, destination) =>
         this.retryPendingFileRenames(client, rename => rename.destination === destination),
       isBlockedByWifiOnly: () => this.isBlockedByWifiOnly(),
-      isSyncRunning: () => this.isSyncRunning(),
+      isInitialSyncPending: opts.isInitialSyncPending,
+      isSyncRunning: () => this.isSyncRunning() || this.opts.isInitialSyncPending?.() === true,
       runNonFullSyncOperation: (fn) => this.activityGate.runShared(fn),
       processFile: (remote, summary) => this.processFileWithRetry(remote, summary),
       queueRetry: (p) => { this.retryQueue.push(p); },
@@ -822,6 +825,10 @@ export class SyncEngine {
     opts: { manual?: boolean; refreshRemote?: boolean } = {},
     onManualResolution?: () => void,
   ): Promise<boolean> {
+    if (opts.manual !== true && this.opts.isInitialSyncPending?.()) {
+      void this.opts.logger?.log('sync: paused — choose Sync now or Mirror from remote for this device');
+      return false;
+    }
     // Mobile has no status bar; sync state (progress + result) is surfaced via NoticeStatusBar,
     // which implements IStatusBar and is driven uniformly for every run. The two early-return
     // guidance notices below still need an explicit mobile notice because those paths return
@@ -943,6 +950,10 @@ export class SyncEngine {
       this.opts.stateDB.setLastSyncTime(Date.now());
       this.finishPluginSession(summary);
       await this.persistAfterSession();
+      if (manual && !this.cancelled && summary.errorCount === 0 && summary.oversizeSkippedPaths.size === 0) {
+        try { await this.confirmInitialSync(); }
+        catch (err) { this.recordError(summary, '', err); }
+      }
       const conflictCount = this.opts.stateDB.countConflicted();
       this.opts.statusBar.setSyncComplete(
         summary.uploadedCount, summary.downloadedCount,
@@ -1353,11 +1364,20 @@ export class SyncEngine {
   }
 
   // Uses the already-resolved client: apply always follows a plan, and planRemoteMirror is what connects.
-  applyRemoteMirror(
+  async applyRemoteMirror(
     plan: MirrorPlan, onProgress?: (done: number, total: number) => void,
   ): Promise<MirrorResult> {
     this.localCreations.clear();
-    return this.mirror.applyRemoteMirror(this.client!, plan, onProgress);
+    const result = await this.mirror.applyRemoteMirror(this.client!, plan, onProgress);
+    if (plan.ok && result.errors.length === 0) {
+      try { await this.confirmInitialSync(); }
+      catch (err) { result.errors.push({ path: '(state save)', message: (err as Error).message }); }
+    }
+    return result;
+  }
+
+  private async confirmInitialSync(): Promise<void> {
+    if (this.opts.isInitialSyncPending?.()) await this.opts.stateDB.confirmInitialSync();
   }
 
   getLastSessionSummary(): SyncSessionSummary | null {
@@ -1473,7 +1493,7 @@ export class SyncEngine {
     new Notice('The vault folder was missing on the server. It has been re-created and this vault is being re-uploaded from this device.', 8000);
     // Reset rather than force-upload: the first-run path already uploads every local file and MKCOLs every local folder
     // against an empty remote.
-    await this.opts.stateDB.reset();
+    await this.opts.stateDB.reset(false);
     await this.initialSync(summary);
   }
 

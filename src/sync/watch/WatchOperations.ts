@@ -65,6 +65,7 @@ export interface WatchDeps {
   // The SAME "Wi-Fi only" decision the full sync makes at its entry. True skips the operation entirely: no
   // network, no local write, no StateDB change.
   isBlockedByWifiOnly(): boolean;
+  isInitialSyncPending?: () => boolean;
   isSyncRunning(): boolean;
   isCancelled?(): boolean;
   /** Run one lightweight operation under the engine's shared activity gate. */
@@ -118,7 +119,8 @@ export class WatchOperations {
 
   // Decided at execution time, before any lock, StateDB read or network call, so a skip leaves nothing behind:
   // the next full sync finds the change on its own scan. Silent apart from one log line.
-  private skippedOnCellular(op: WatchOpName, target: string): boolean {
+  private skipAutomaticOperation(op: WatchOpName, target: string): boolean {
+    if (this.deps.isInitialSyncPending?.()) return true;
     if (!this.deps.isBlockedByWifiOnly()) return false;
     void this.deps.logger?.log(`watch: skipped ${op} ${target} — Wi-Fi only is on and the connection is cellular`);
     return true;
@@ -143,7 +145,7 @@ export class WatchOperations {
   async syncSingleFile(path: string): Promise<void> {
     if (this.deps.isRenameHeld?.(path)) return;
     if (this.deps.isSystemExcluded(path) || this.deps.isPluginPath(path)) return;
-    if (this.skippedOnCellular('sync', path)) return;
+    if (this.skipAutomaticOperation('sync', path)) return;
     // The early exits stay OUTSIDE the lock: neither touches shared state and a no-op must not queue behind real work.
     return this.withPathLock(path, () => this.syncSingleFileLocked(path));
   }
@@ -296,7 +298,7 @@ export class WatchOperations {
   async deleteSingleFile(path: string): Promise<void> {
     if (this.deps.isRenameHeld?.(path)) return;
     if (this.deps.isSystemExcluded(path) || this.deps.isPluginPath(path)) return;
-    if (this.skippedOnCellular('delete', path)) return;
+    if (this.skipAutomaticOperation('delete', path)) return;
     // Same lock as syncSingleFile: an upload and a delete crossing on one path would otherwise decide by timing.
     return this.withPathLock(path, () => this.deleteSingleFileLocked(path));
   }
@@ -341,7 +343,7 @@ export class WatchOperations {
   async renameSingleFile(oldPath: string, newPath: string): Promise<void> {
     if (this.deps.isPluginPath(oldPath) || this.deps.isPluginPath(newPath)) return;
     if (this.deps.isSystemExcluded(oldPath) || this.deps.isSystemExcluded(newPath)) return;
-    if (this.skippedOnCellular('rename', `${oldPath} → ${newPath}`)) return;
+    if (this.skipAutomaticOperation('rename', `${oldPath} → ${newPath}`)) return;
     // Both ends are locked: a rename moves state between two paths, so one lock leaves the other open to a
     // concurrent cycle acting on a half-applied move.
     return this.withTwoPathLocks(oldPath, newPath, () => this.renameSingleFileLocked(oldPath, newPath));
@@ -366,7 +368,7 @@ export class WatchOperations {
   async createSingleFolder(path: string): Promise<void> {
     if (this.deps.isRenameHeld?.(path)) return;
     if (this.deps.isSystemExcluded(path) || this.deps.isPluginPath(path)) return;
-    if (this.skippedOnCellular('folder-create', path) || this.deferStructure()) return;
+    if (this.skipAutomaticOperation('folder-create', path) || this.deferStructure()) return;
     return this.deps.runNonFullSyncOperation(async () => {
       if (this.deferStructure()) return;
       this.begin();
@@ -393,7 +395,7 @@ export class WatchOperations {
   async deleteSingleFolder(path: string): Promise<void> {
     if (this.deps.hasRenameInFolder?.(path)) return;
     if (this.deps.isSystemExcluded(path) || this.deps.isPluginPath(path)) return;
-    if (this.skippedOnCellular('folder-delete', path) || this.deferStructure()) return;
+    if (this.skipAutomaticOperation('folder-delete', path) || this.deferStructure()) return;
     if (this.deps.stateDB.getDir(path)) {
       await this.deps.logger?.log(`watch: folder removed locally; remote folder retained → ${path}`);
     }
@@ -402,7 +404,7 @@ export class WatchOperations {
   async renameSingleFolder(oldPath: string, newPath: string): Promise<void> {
     if (this.deps.isPluginPath(oldPath) || this.deps.isPluginPath(newPath)) return;
     if (this.deps.isSystemExcluded(oldPath) || this.deps.isSystemExcluded(newPath)) return;
-    if (this.skippedOnCellular('folder-rename', `${oldPath} → ${newPath}`) || this.deferStructure()) return;
+    if (this.skipAutomaticOperation('folder-rename', `${oldPath} → ${newPath}`) || this.deferStructure()) return;
     await this.deps.reconcileStructure?.();
   }
 

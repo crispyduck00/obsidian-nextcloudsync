@@ -30,6 +30,8 @@ const UPLOADED_MTIME = 9_000;
 export interface Entry { body: string; mtime: number }
 
 export interface OversizeWorldInput {
+  /** Use the production host's initial-sync policy in setup-safety tests. */
+  manualInitialSync?: boolean;
   local?: Array<[string, string]>;
   remote?: Array<[string, string]>;
   /** Seed one tracked unrelated note so the engine runs the incremental path. */
@@ -86,7 +88,8 @@ export async function buildOversizeWorld(input: OversizeWorldInput) {
     vault.set('unrelated.md', { body: 'unrelated', mtime: MTIME });
     remote.set('unrelated.md', { body: 'unrelated', mtime: MTIME });
   }
-  const stateDB = new StateDB(stateAdapter(), PLUGIN_DIR, 'dev1');
+  const stateStorage = stateAdapter();
+  const stateDB = new StateDB(stateStorage, PLUGIN_DIR, 'dev1');
   await stateDB.load();
   if (input.incremental) {
     const body = 'unrelated';
@@ -169,13 +172,14 @@ export async function buildOversizeWorld(input: OversizeWorldInput) {
     ...DEFAULT_SETTINGS, syncOnWifiOnly: false, maxFileSizeMB: LIMIT_MB, ...input.settings,
   };
   const engine = new SyncEngine({
+    isInitialSyncPending: input.manualInitialSync ? () => stateDB.isInitialSyncPending() : undefined,
     app, settings, localAdapter, stateDB, statusBar, logger,
     webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
     pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
   } as never);
 
   return {
-    engine, stateDB, settings, vault, remote, hiddenFromScan, client, logs, logEntries, statusBar, listing,
+    engine, stateDB, stateStorage, settings, vault, remote, hiddenFromScan, client, logs, logEntries, statusBar, listing,
     // "Sync now": the manual trigger.
     manual: async (): Promise<void> => { await engine.syncManual({ manual: true }); await stateDB.flush(); },
     // Startup sync: no argument, the automatic trigger (src/main.ts).
