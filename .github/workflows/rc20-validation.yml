@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 3fa964334c8731e4a3a3601ab678ce99228161cd
+          ref: 4281206254a20fd9fc60f0f64f3fa92b8b59408a
       - uses: pnpm/action-setup@v6
         with:
           version: 12.15.0
@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d2a1626f4d696d308efd58ed09a5c89d219579e4
+          ref: eea8c43253cbe88797bcb5e29151f3507e6672f2
       - uses: pnpm/action-setup@v6
         with:
           version: 12.15.0
@@ -61,17 +61,17 @@ jobs:
           plugin=root/'fast-nextcloud-sync'
           plugin.mkdir(parents=True)
           source=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-          assert source=='d2a1626f4d696d308efd58ed09a5c89d219579e4'
+          assert source=='eea8c43253cbe88797bcb5e29151f3507e6672f2'
           results=json.loads(Path('unit-results.json').read_text())
           assert results['success'] and results['numFailedTests']==0
-          assert results['numPassedTests']>=3846
+          assert results['numPassedTests']>=3847
           manifest={'id':'fast-nextcloud-sync','name':'Fast Nextcloud Sync','version':'0.2.0-rc.20','minAppVersion':'1.13.0','description':'Unofficial Nextcloud sync fork with Client Push, Android foreground watch, enhanced version history and sync hardening.','author':'Andreas Nagy','authorUrl':'https://github.com/crispyduck00','isDesktopOnly':False}
           for name in ['main.js','styles.css']:
               shutil.copy2(name,plugin/name)
           (plugin/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
           sums={name:hashlib.sha256((plugin/name).read_bytes()).hexdigest() for name in ['main.js','manifest.json','styles.css']}
           (root/'SHA256SUMS').write_text(''.join(digest+'  fast-nextcloud-sync/'+name+'\n' for name,digest in sums.items()))
-          provenance={'candidate':source,'upstream':'21f89023fdaee58068276df3cff876fcc74a1e95','fix':'3fa964334c8731e4a3a3601ab678ce99228161cd','pr':'https://github.com/crispyduck00/obsidian-nextcloudsync/pull/44','passed':results['numPassedTests'],'failed':results['numFailedTests'],'skipped':results['numPendingTests'],'node':subprocess.check_output(['node','--version'],text=True).strip(),'sha256':sums}
+          provenance={'candidate':source,'upstream':'21f89023fdaee58068276df3cff876fcc74a1e95','fix':'4281206254a20fd9fc60f0f64f3fa92b8b59408a','pr':'https://github.com/crispyduck00/obsidian-nextcloudsync/pull/44','passed':results['numPassedTests'],'failed':results['numFailedTests'],'skipped':results['numPendingTests'],'node':subprocess.check_output(['node','--version'],text=True).strip(),'sha256':sums}
           (root/'PROVENANCE.json').write_text(json.dumps(provenance,indent=2)+'\n')
           (root/'evidence').mkdir()
           shutil.copy2('unit-results.json',root/'evidence'/'unit-results.json')
@@ -85,7 +85,7 @@ jobs:
           
           Grenze dieser bewusst einfachen Loesung: Ein vollstaendig kopierter gueltiger Sync-State wird als bestehendes Geraet erkannt. Spaeter aktivierter Config-/Plugin-Sync erhaelt keinen neuen Einrichtungsdialog.
           
-          Die unveraenderte Upstream-Basis und der getrennte Fix sind in PROVENANCE.json dokumentiert. Die vollstaendige CI-Unit-Pruefung ist in evidence/unit-results.json enthalten. Sechs bestehende optionale Faelle bleiben ausgelassen. Build, Quell-/Test-Typpruefung, Lint und Secret-Scan wurden fuer den festgeschriebenen Kandidaten ausgefuehrt; der eigenstaendige Upstream-Fix hat zudem 77 gezielte Tests.
+          Die unveraenderte Upstream-Basis und der getrennte Fix sind in PROVENANCE.json dokumentiert. Die vollstaendige CI-Unit-Pruefung ist in evidence/unit-results.json enthalten. Sechs bestehende optionale Faelle bleiben ausgelassen. Build, Quell-/Test-Typpruefung, Lint und Secret-Scan wurden fuer den festgeschriebenen Kandidaten ausgefuehrt; der eigenstaendige Upstream-Fix hat zudem 78 gezielte Tests.
           
           Die Tests verwenden simulierte Obsidian-Hosts und DAV-Testdoubles. Dieser Patch hat keine neue Echtserver- oder physische Android-/Windows-Pruefung. Die vorherigen RC19-Netzwerknachweise werden damit nicht als neuer RC20-Lauf ausgegeben.
           
