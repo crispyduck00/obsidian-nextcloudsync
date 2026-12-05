@@ -10,6 +10,8 @@ The changes belong to `fixes/persistent-file-renames` ([Draft PR #38](https://gi
 
 The frozen integration passed 3,882 unit cases with six existing optional skips, 16 live folder cases and one additional read-only Group Folder retry case. The built plugin also passed an RC20 state upgrade and recovery test in a simulated Android host. [RC21 validation and manual package](RC21-VALIDATION.md) records the source tree, checks, installation and device test.
 
+**Pre-live retest: hold RC21 for live use.** An unrelated Watch edit can remain queued after the new deleted-move cleanup finishes. [Pre-live retest and follow-up checks](RC21-PRE-LIVE-RETEST.md) records the reproduction and expanded verification of the frozen package.
+
 ## RC20 validation history
 
 **RC20 passed its frozen-source CI and is ready for a controlled test-vault run.** It adds only the manual-first setup gate requested after the RC19 device-copy test. A newly configured device without usable sync state does not run automatic full or Watch operations until a successful manual Sync now or Mirror from remote. There is no setup wizard or mirror-to-remote feature. Existing conflict strategies remain unchanged.
