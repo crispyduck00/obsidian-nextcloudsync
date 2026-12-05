@@ -1,6 +1,6 @@
 # Topic inventory
 
-The maintained selection is 29 independent upstream-based topics: six features, twenty-two fixes and one documentation topic.
+The maintained selection is 30 independent upstream-based topics: seven features, twenty-two fixes and one documentation topic.
 All use pristine upstream 1.0.18 (`21f89023fdaee58068276df3cff876fcc74a1e95`); no selected topic contains another selected head.
 The exact integrated set is established by Git ancestry and the candidate, not by all visible remote refs.
 
@@ -9,6 +9,7 @@ The exact integrated set is established by Git ancestry and the candidate, not b
 | Topic | Head | Draft PR |
 | --- | --- | --- |
 | `features/client-push` | `ad00fe975f7dc8d04156cb6848ed78e1842a8126` | #13 |
+| `features/folder-activity` | `12ee5d127a1d4d04e1e96ad7de6020640b4b67f1` | #45 |
 | `features/mobile-sync-status` | `c06236ea98ab5407ffc07d764db425fc0fddc168` | #15 |
 | `features/mobile-watch` | `7125418621a0d37baf004f1eedf166c3f56a4c00` | #14 |
 | `features/new-item-delay` | `e17dc68f8d6c5d3ae1acf2489c26e5c300225a83` | #34 |

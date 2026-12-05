@@ -4,6 +4,10 @@
 
 ## Current candidate status
 
+**RC24 (`0.2.0-rc.24`) is the manual test candidate.** Recent activity shows confirmed folder creations and moves, including empty folders created by Watch. Confirmed moves show both paths. [RC24 verification and manual package](RC24-VALIDATION.md)
+
+## RC23 validation history
+
 **RC23 (`0.2.0-rc.23`) is the manual candidate for a separate test vault.** Before an inferred file MOVE, the engine verifies the source bytes. Android structural Watch rechecks that its engine and account are still current. The selected topics and draft PRs remain the same. [Plan, regression evidence and package](RC23-VALIDATION.md)
 
 ## RC22 validation history
