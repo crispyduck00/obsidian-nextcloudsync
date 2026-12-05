@@ -52,6 +52,44 @@ describe('SyncEngine.syncForWatchRecovery', () => {
     expect(freshFullSync).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['resolve', 'reject'])('does not start a successor on a detached engine after %s', async mode => {
+    const engine = makeEngine();
+    const state = engine as unknown as { currentRun: Promise<boolean> | null; syncManualWithResult: () => Promise<boolean> };
+    const start = jest.fn(async () => true);
+    state.syncManualWithResult = start;
+    let active = true;
+    let finish!: () => void;
+    state.currentRun = new Promise((resolve, reject) => {
+      finish = () => mode === 'resolve' ? resolve(true) : reject(new Error('cleanup refused'));
+    });
+    const recovery = engine.syncForWatchRecovery(true, () => active);
+    engine.requestStop();
+    active = false;
+    state.currentRun = null;
+    finish();
+    await expect(recovery).resolves.toBe(false);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('keeps recovery pending if the engine is replaced during an authoritative run (fresh=%s)', async fresh => {
+    const engine = makeEngine();
+    const state = engine as unknown as { currentRun: Promise<boolean> | null; syncManualWithResult: () => Promise<boolean> };
+    let active = true;
+    let finish!: (ok: boolean) => void;
+    const run = new Promise<boolean>(resolve => { finish = resolve; });
+    state.currentRun = fresh ? Promise.resolve(true) : run;
+    const start = jest.fn(async () => true);
+    state.syncManualWithResult = start;
+    const recovery = engine.syncForWatchRecovery(fresh, () => active);
+    state.currentRun = run;
+    await Promise.resolve();
+    await Promise.resolve();
+    active = false;
+    finish(true);
+    await expect(recovery).resolves.toBe(false);
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it('uses the ordinary full-sync path when no authoritative run is active', async () => {
     const engine = makeEngine();
     const internals = engine as unknown as {

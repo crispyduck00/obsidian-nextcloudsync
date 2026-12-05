@@ -189,7 +189,10 @@ export default class ObsidianNextcloudsync extends Plugin {
             },
             recoverStructural: async (requireFreshAfterCurrent) => {
               const engine = this.syncEngine;
-              return engine ? engine.syncForWatchRecovery(requireFreshAfterCurrent) : false;
+              if (!engine) return false;
+              const { serverUrl, username } = this.settings;
+              return engine.syncForWatchRecovery(requireFreshAfterCurrent, () => this.syncEngine === engine
+                && watchOn() && this.settings.serverUrl === serverUrl && this.settings.username === username);
             },
             log: (message) => { void this.logger.log(message); },
           })
