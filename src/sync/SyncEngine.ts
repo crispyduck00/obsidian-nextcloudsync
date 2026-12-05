@@ -5,6 +5,7 @@ import {
   DavSyncSettings,
   FileState,
   PendingFileRename,
+  PendingFolderMove,
   FileVersion,
   NextcloudFeatures,
   RemoteFileInfo,
@@ -131,6 +132,8 @@ export class SyncEngine {
   private cancelled = false;
   // Lets abortAndWait() await a running sync's wind-down (including its final state save) before a reset.
   private currentRun: Promise<void> | null = null;
+  private folderMoveRecoveryPaths: readonly string[] = [];
+  private folderMoveRecoveryVersion = 0;
   private readonly journal: SyncJournal;
 
   private readonly mergeBase: MergeBaseRecorder;
@@ -883,6 +886,101 @@ export class SyncEngine {
   async resetIndex(): Promise<void> {
     await this.abortAndWait();
     await this.opts.stateDB.reset();
+  }
+
+  /** Explicitly retires one removed move; never deletes or recreates user files. */
+  async forgetDeletedFolderMove(selected: PendingFolderMove): Promise<void> {
+    if (this.running) throw new Error('Wait for the current sync to finish before forgetting a move.');
+    this.running = true;
+    this.cancelled = false;
+    this.folderMoveRecoveryPaths = [selected.source, selected.destination, ...(selected.attemptedDestination ? [selected.attemptedDestination] : [])];
+    const run = this.forgetDeletedFolderMoveNow(selected);
+    this.currentRun = run;
+    try { await run; }
+    finally {
+      this.running = false;
+      this.currentRun = null;
+      this.folderMoveRecoveryPaths = [];
+    }
+  }
+
+  /** Observes user events even with Watch disabled, without starting a sync. */
+  observeFolderMoveRecoveryEvent(...paths: string[]): void {
+    if (paths.some(path => this.folderMoveRecoveryPaths.some(root => inFolder(path, root) || inFolder(root, path)))) {
+      this.folderMoveRecoveryVersion++;
+    }
+  }
+
+  private async forgetDeletedFolderMoveNow(selected: PendingFolderMove): Promise<void> {
+    const db = this.opts.stateDB;
+    const scope = this.fileRenameScope();
+    const version = this.folderMoveRecoveryVersion;
+    const { client } = await this.ensureClient();
+    const overlaps = (path: string, root: string): boolean => inFolder(path, root) || inFolder(root, path);
+    const pathsOf = (move: { source: string; destination: string; attemptedDestination?: string }): string[] =>
+      [move.source, move.destination, ...(move.attemptedDestination ? [move.attemptedDestination] : [])];
+    const observedParents = new Map<string, string>();
+    const paths = await this.pendingFolderMoves.validateDeletedMove(client, selected, async candidates => {
+      if (!await this.opts.localAdapter.isFolder(this.opts.pluginDir)) throw new Error('The local vault is unavailable.');
+      for (const parent of new Set(['', ...candidates.map(parentDirOf)])) {
+        const expected = (parent ? db.getDir(parent)?.remoteFileId : db.getRemoteRootFileId()) ?? observedParents.get(parent);
+        const currentId = client.inspectDirectory ? (await client.inspectDirectory(parent))?.fileId
+          : (await client.statFolderMovePath?.(parent))?.directoryId;
+        if (!currentId || (expected && currentId !== expected)) {
+          throw new Error(`The remote ${parent || 'vault'} folder is missing, inaccessible or changed. The move was kept.`);
+        }
+        observedParents.set(parent, currentId);
+      }
+    }, () => {
+      if (this.cancelled || scope !== this.fileRenameScope() || version !== this.folderMoveRecoveryVersion) {
+        throw new Error('The sync account, local paths or operation changed. The move was kept.');
+      }
+      const candidates = pathsOf(selected);
+      const other = [...this.pendingFolderMoves.list().filter(move => move !== selected), ...this.pendingFileRenames.list()];
+      if (other.some(move => pathsOf(move).some(path => candidates.some(root => overlaps(path, root))))) {
+        throw new Error('Another pending move or rename overlaps these paths. Resolve it first.');
+      }
+    });
+    const inside = (path: string): boolean => paths.some(root => inFolder(path, root));
+    const files = db.getAllFiles().filter(file => inside(file.path));
+    const dirs = db.getAllDirs().filter(dir => inside(dir.path));
+    for (const file of files) db.deleteFile(file.path);
+    for (const dir of dirs) db.deleteDir(dir.path);
+    db.setPendingFolderMoves(this.pendingFolderMoves.list().filter(move => move !== selected));
+    db.setSyncToken(null);
+    db.setRemoteRootEtag(null);
+    try { await db.save(); }
+    catch (error) {
+      // Keep a visible hold if persistence fails. Other newly captured intents stay intact.
+      for (const file of files) db.setFile(file);
+      for (const dir of dirs) db.setDir(dir);
+      if (!this.pendingFolderMoves.list().some(move => move.source === selected.source)) {
+        db.setPendingFolderMoves([...this.pendingFolderMoves.list(), selected]);
+      }
+      // The first save may have failed after replacing the file. Try to persist the restored hold, too.
+      await db.save().catch(() => undefined);
+      throw error;
+    }
+    const cachePaths = new Set([...files.map(file => file.path), ...(this.opts.cleanSideStore?.paths() ?? []).filter(inside)]);
+    for (const path of cachePaths) {
+      this.opts.baseStore?.delete(path);
+      this.opts.cleanSideStore?.delete(path);
+    }
+    if (cachePaths.size) {
+      this.opts.baseStore?.requestSave();
+      this.opts.cleanSideStore?.requestSave();
+    }
+    if (this.lastSummary) {
+      const previous = this.lastSummary.errors.length;
+      this.lastSummary.errors = this.lastSummary.errors.filter(error => !error.pendingRename || error.path !== selected.source);
+      this.lastSummary.errorCount -= previous - this.lastSummary.errors.length;
+    }
+    const errors = this.lastSummary?.errorCount ?? [...this.pendingFolderMoves.list(), ...this.pendingFileRenames.list()]
+      .filter(move => move.issue).length;
+    const conflicts = db.countConflicted();
+    this.opts.statusBar.setErrorCount(errors);
+    this.opts.statusBar.setConflictCount(conflicts);
+    this.opts.statusBar.setStatus(errors > 0 ? 'error' : conflicts > 0 ? 'conflict' : 'idle');
   }
 
   // Read-only. The listing is a real PROPFIND (no root-ETag short-circuit); on failure the plan is ok:false so nothing is

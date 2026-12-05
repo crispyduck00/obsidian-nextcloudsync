@@ -6,7 +6,7 @@ import { FolderMoveBlockedError, NetworkError, type FolderMoveIssue, type Pendin
 
 const messages: Record<FolderMoveIssue, string> = {
   locked: 'Nextcloud has locked the folder or a file inside it. Sync will retry the move.',
-  protected: 'Nextcloud reports restricted access or a storage boundary. Review the move in Nextcloud or move the local folder back.',
+  protected: 'The folder or a child is protected or mounted, or Nextcloud denied access. Review the move in Nextcloud or move the local folder back.',
   conflict: 'The source or destination has changed. Review both paths in Nextcloud or move the local folder back.',
   'local-missing': 'The local destination was removed or is missing. Restore the original location locally or complete the move in Nextcloud.',
   scope: 'The folder contains paths outside the current sync scope. Move it back or review the exclusions.',
@@ -46,7 +46,7 @@ function issueFor(error: unknown): FolderMoveIssue {
 
 interface FolderMovePorts {
   state: Pick<StateDB, 'getPendingFolderMoves' | 'setPendingFolderMoves' | 'getDir' | 'getAllDirs' | 'getAllFiles' | 'setFile' | 'save'>;
-  local: Pick<LocalAdapter, 'isFolder'>;
+  local: Pick<LocalAdapter, 'isFolder' | 'exists'>;
   scope(): string;
   isExcluded(path: string): boolean;
   containsExcludedFolder(path: string): boolean;
@@ -141,6 +141,34 @@ export class PendingFolderMoves {
       if (this.deps.isCancelled()) break;
       if (this.current(move.source) === move && ready(move)) await this.attempt(client, move);
     }
+  }
+
+  /** Explicit metadata recovery only: a 404 alone must never silently cancel a move. */
+  async validateDeletedMove(client: IWebDAVClient, selected: PendingFolderMove,
+    assertReadableParents: (paths: readonly string[]) => Promise<void>, assertCurrent: () => void): Promise<string[]> {
+    const paths = [...new Set(pathsOf(selected))];
+    const check = (): void => {
+      assertCurrent();
+      if (this.current(selected.source) !== selected || selected.scope !== this.deps.scope()
+        || paths.some(path => !validPath(path) || this.deps.isExcluded(path) || this.deps.containsExcludedFolder(path))) {
+        throw new Error('The pending move or sync scope changed. Open Sync status again.');
+      }
+    };
+    check();
+    if (!client.statFolderMovePath) throw new Error('This server cannot verify the removed folder move.');
+    await assertReadableParents(paths);
+    for (const path of paths) {
+      if (await this.deps.local.exists(path) || await client.statFolderMovePath(path)) {
+        throw new Error(`The path ${path} still exists. Review the move before forgetting it.`);
+      }
+    }
+    // Access, intent and local paths can change while the remote probes are in flight.
+    await assertReadableParents(paths);
+    for (const path of paths) {
+      if (await this.deps.local.exists(path)) throw new Error(`The path ${path} was recreated. Review the move again.`);
+    }
+    check();
+    return paths;
   }
 
   private async attempt(client: IWebDAVClient, move: PendingFolderMove): Promise<void> {
