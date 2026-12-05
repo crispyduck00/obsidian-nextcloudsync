@@ -1,5 +1,5 @@
 import { App, Modal, Setting } from 'obsidian';
-import { SyncErrorDetail, SyncFileOp, SyncHistoryEntry } from '../types';
+import { PendingFolderMove, SyncErrorDetail, SyncFileOp, SyncHistoryEntry } from '../types';
 import {
   DIR_BREAKER_REPORT_FILENAME,
   FILE_BREAKER_REPORT_FILENAME,
@@ -56,6 +56,7 @@ export class SyncStatusModal extends Modal {
   private readonly bulkResolveGate = new KeyedBusyGate();
   // Separate instance from the conflict gates above so the two bulk capabilities can never collide.
   private readonly dirBreakerBulkResolveGate = new KeyedBusyGate();
+  private readonly folderMoveRecoveryGate = new KeyedBusyGate();
 
   constructor(
     app: App,
@@ -76,6 +77,8 @@ export class SyncStatusModal extends Modal {
     // Second entry point to "Mirror from remote"; the host's runRemoteMirror() owns the whole flow (confirmation, Notice,
     // mirrorInProgress guard). When omitted, no button is rendered.
     private readonly onMirrorFromRemote?: () => Promise<void>,
+    // Explicit recovery for a move whose paths were removed on both sides; the host confirms and validates.
+    private readonly onForgetDeletedFolderMove?: (move: PendingFolderMove) => Promise<void>,
   ) {
     super(app);
   }
@@ -115,7 +118,18 @@ export class SyncStatusModal extends Modal {
     if (moves.length) {
       contentEl.createEl('h3', { text: 'Pending folder moves' });
       for (const move of moves) {
-        new Setting(contentEl).setName(`${move.source} → ${move.destination}`).setDesc(folderMoveStatus(move));
+        const row = new Setting(contentEl).setName(`${move.source} → ${move.destination}`).setDesc(folderMoveStatus(move));
+        if (this.onForgetDeletedFolderMove) row.addButton(btn => btn
+          .setButtonText('Forget deleted move')
+          .onClick(async () => {
+            if (!this.folderMoveRecoveryGate.tryEnter(move.source)) return;
+            btn.setDisabled(true);
+            try { await this.onForgetDeletedFolderMove!(move); }
+            finally {
+              this.folderMoveRecoveryGate.leave(move.source);
+              this.render();
+            }
+          }));
       }
     }
     const renames = report.pendingFileRenames ?? [];

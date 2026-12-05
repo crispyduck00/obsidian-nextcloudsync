@@ -28,7 +28,7 @@ function host(mobile = false) {
   const tracked = new Set<string>();
   const local = new LocalAdapter({ exists: async (p: string) => present.has(p) } as DataAdapter);
   const deleted = jest.fn(async (path: string) => { tracked.delete(path); });
-  const engine = { isSyncRunning: () => false, canRunWatchSync: () => true,
+  const engine = { observeFolderMoveRecoveryEvent: jest.fn(), isSyncRunning: () => false, canRunWatchSync: () => true,
     retargetLocalCreation: () => false, rememberFileRename: jest.fn(), rememberFolderRename: jest.fn(),
     renameSingleFile: jest.fn(async () => undefined), renameSingleFolder: jest.fn(async () => undefined),
     syncRememberedFileRename: jest.fn(async () => undefined), syncSingleFile: jest.fn(async () => undefined),

@@ -368,6 +368,7 @@ export default class ObsidianNextcloudsync extends Plugin {
       }));
 
       this.registerEvent(this.app.vault.on('modify', (file: TAbstractFile) => {
+        if (!isPluginEvent(file.path) && !isInternalEventPath(file.path)) this.syncEngine?.observeFolderMoveRecoveryEvent(file.path);
         if (!guard(file) || isPluginEvent(file.path) || isInternalEventPath(file.path)) return;
         const editorSave = pendingEditorSaves.delete(file);
         if (!editorSave && this.localAdapter?.shouldIgnore(file.path)) return;
@@ -377,6 +378,7 @@ export default class ObsidianNextcloudsync extends Plugin {
 
       this.registerEvent(this.app.vault.on('create', (file: TAbstractFile) => {
         if (isPluginEvent(file.path) || isOwnSyncEvent(file.path)) return;
+        this.syncEngine?.observeFolderMoveRecoveryEvent(file.path);
         const folder = file instanceof TFolder;
         const engine = this.syncEngine;
         if (folder) engine?.forgetFolderDeletion(file.path);
@@ -434,6 +436,7 @@ export default class ObsidianNextcloudsync extends Plugin {
         );
       };
       this.registerEvent(this.app.vault.on('delete', (file: TAbstractFile) => {
+        if (!isPluginEvent(file.path) && !isInternalEventPath(file.path)) this.syncEngine?.observeFolderMoveRecoveryEvent(file.path);
         handleDeletion(file.path, file instanceof TFolder);
       }));
 
@@ -442,6 +445,7 @@ export default class ObsidianNextcloudsync extends Plugin {
         // A sync write renames its temporary file. A rename between two ordinary paths
         // is a new intent, even while the source is marked for a recent download.
         if (isInternalEventPath(oldPath) || isInternalEventPath(file.path)) return;
+        this.syncEngine?.observeFolderMoveRecoveryEvent(oldPath, file.path);
         this.localAdapter?.cancelAfterIgnore(oldPath, file instanceof TFolder);
         const hadPendingUpload = takePendingUpload(oldPath);
         const recheckContent = hadPendingUpload || this.localAdapter?.shouldIgnore(oldPath) === true;
@@ -670,6 +674,24 @@ export default class ObsidianNextcloudsync extends Plugin {
       },
       // Second entry point to Mirror from remote; runRemoteMirror owns the confirmation, Notice and guard.
       () => this.runRemoteMirror(),
+      async move => {
+        const engine = this.syncEngine;
+        const confirmed = await confirmModal(this.app, {
+          title: 'Forget deleted folder move',
+          message: `Forget the pending move ${move.source} → ${move.destination}? `
+            + 'This only clears its sync tracking after checking that all its paths are absent locally and on Nextcloud. No files are deleted.',
+          cta: 'Check and forget',
+          cancel: 'Cancel',
+        });
+        if (!confirmed) return;
+        try {
+          if (!engine || this.syncEngine !== engine) throw new Error('The sync account changed. Open Sync status again.');
+          await engine.forgetDeletedFolderMove(move);
+          new Notice('Removed folder move forgotten. Other sync tracking was kept.');
+        } catch (error) {
+          new Notice(`Could not forget the move: ${(error as Error).message}`, 6000);
+        }
+      },
     ).open();
   }
 

@@ -25,7 +25,7 @@ function host({ running = true, newDelay = 0, ignoredPath = '' } = {}) {
   const events = new Map<string, (file: TFile | TFolder, oldPath?: string) => void>();
   const editorEvents = new Map<string, (editor: unknown, info: { file: TFile | null }) => void>();
   const grace = new LocalCreationGrace(() => newDelay);
-  const engine = { isSyncRunning: () => running, canRunWatchSync: () => true,
+  const engine = { observeFolderMoveRecoveryEvent: jest.fn(), isSyncRunning: () => running, canRunWatchSync: () => true,
     rememberLocalCreation: (path: string, folder: boolean) => grace.add(path, folder),
     retargetLocalCreation: (from: string, to: string, folder: boolean) => grace.rename(from, to, folder),
     forgetFolderDeletion: jest.fn(), rememberFolderRename: jest.fn(), rememberFileRename: jest.fn(),

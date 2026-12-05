@@ -61,9 +61,8 @@ export class FolderMoveDav {
     for (const path of separateParents) {
       const parent = await this.statProp(path);
       if (!parent || !readIsCollection(parent)) throw new FolderMoveBlockedError('retry');
-      if (parent.getElementsByTagNameNS(NC_NS, 'is-mount-root')[0]?.textContent !== 'false') {
-        throw new FolderMoveBlockedError('protected');
-      }
+      // An ancestor mount is a valid source/destination container. Only the moved
+      // tree itself must contain no mount roots (checked by inspectSource).
     }
     if (!await canSend()) throw new FolderMoveBlockedError('retry');
     const locked = await this.requests.send(source, 'LOCK', { ...XML, Depth: '0', Timeout: 'Second-60', 'If-Match': '*' }, LOCK);

@@ -26,7 +26,7 @@ function host(enabled = true) {
   const editor = new Map<string, (...args: any[]) => void>();
   const grace = new LocalCreationGrace(() => 0);
   const renameFile = jest.fn(async () => undefined);
-  const engine = { syncSingleFile: jest.fn(async () => undefined), renameSingleFile: renameFile,
+  const engine = { observeFolderMoveRecoveryEvent: jest.fn(), syncSingleFile: jest.fn(async () => undefined), renameSingleFile: renameFile,
     syncRememberedFileRename: renameFile, rememberFileRename: jest.fn(), rememberFolderRename: jest.fn(),
     retargetLocalCreation: () => false, isSyncRunning: () => false, canRunWatchSync: () => true };
   const self = { settings: { watchOnChangeEnabled: enabled, watchDebounceSeconds: 2 }, lastLocalEdit: new Map<string, number>(),
