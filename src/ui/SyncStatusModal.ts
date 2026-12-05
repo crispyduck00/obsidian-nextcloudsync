@@ -1,5 +1,5 @@
 import { App, Modal, Setting } from 'obsidian';
-import { SyncErrorDetail, SyncFileOp, SyncHistoryEntry } from '../types';
+import { PendingFolderMove, SyncErrorDetail, SyncFileOp, SyncHistoryEntry } from '../types';
 import {
   DIR_BREAKER_REPORT_FILENAME,
   FILE_BREAKER_REPORT_FILENAME,
@@ -16,6 +16,8 @@ import {
   SyncStatusReport,
 } from './statusFilter';
 import { formatClock24 } from './timeFormat';
+import { folderMoveStatus } from '../sync/PendingFolderMoves';
+import { fileRenameStatus } from '../sync/PendingFileRenames';
 
 // Survives render() (instance field, not a DOM attribute): a mid-flight re-render (filter toggle, "Sync now" completing)
 // recreates a non-disabled Apply button whose click would re-run the same resolution concurrently (last-write-wins).
@@ -54,6 +56,7 @@ export class SyncStatusModal extends Modal {
   private readonly bulkResolveGate = new KeyedBusyGate();
   // Separate instance from the conflict gates above so the two bulk capabilities can never collide.
   private readonly dirBreakerBulkResolveGate = new KeyedBusyGate();
+  private readonly folderMoveRecoveryGate = new KeyedBusyGate();
 
   constructor(
     app: App,
@@ -74,6 +77,8 @@ export class SyncStatusModal extends Modal {
     // Second entry point to "Mirror from remote"; the host's runRemoteMirror() owns the whole flow (confirmation, Notice,
     // mirrorInProgress guard). When omitted, no button is rendered.
     private readonly onMirrorFromRemote?: () => Promise<void>,
+    // Explicit recovery for a move whose paths were removed on both sides; the host confirms and validates.
+    private readonly onForgetDeletedFolderMove?: (move: PendingFolderMove) => Promise<void>,
   ) {
     super(app);
   }
@@ -109,6 +114,33 @@ export class SyncStatusModal extends Modal {
     }
 
     const report = this.getReport();
+    const moves = report.pendingFolderMoves ?? [];
+    if (moves.length) {
+      contentEl.createEl('h3', { text: 'Pending folder moves' });
+      for (const move of moves) {
+        const row = new Setting(contentEl).setName(`${move.source} → ${move.destination}`).setDesc(folderMoveStatus(move));
+        if (this.onForgetDeletedFolderMove) row.addButton(btn => btn
+          .setButtonText('Forget deleted move')
+          .onClick(async () => {
+            if (!this.folderMoveRecoveryGate.tryEnter(move.source)) return;
+            btn.setDisabled(true);
+            try { await this.onForgetDeletedFolderMove!(move); }
+            finally {
+              this.folderMoveRecoveryGate.leave(move.source);
+              this.render();
+            }
+          }));
+      }
+    }
+    const renames = report.pendingFileRenames ?? [];
+    if (renames.length) {
+      contentEl.createEl('h3', { text: 'Pending file renames' });
+      for (const rename of renames) {
+        new Setting(contentEl)
+          .setName(`${rename.source} → ${rename.destination}`)
+          .setDesc(fileRenameStatus(rename));
+      }
+    }
 
     this.addFilterRow();
 
@@ -134,7 +166,7 @@ export class SyncStatusModal extends Modal {
       'Files that failed and will be retried on the next sync.');
     this.addErrorSection(filtered.errors);
 
-    if (filtered.history.length === 0 && filtered.conflictedFiles.length === 0
+    if (moves.length === 0 && renames.length === 0 && filtered.history.length === 0 && filtered.conflictedFiles.length === 0
         && filtered.retryFiles.length === 0 && filtered.errors.length === 0) {
       const allUnchecked = this.filterState.checked.size === 0;
       contentEl.createEl('p', {
