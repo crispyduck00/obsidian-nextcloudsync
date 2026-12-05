@@ -54,3 +54,18 @@ All 20 packaged-host checks passed, including 14 with real Nextcloud. Physical A
 | `main.js` | `95c2c290cdea56f5b14c8a6d8c96afa1badb496cd8920ab40a9bf7ce19a07a91` |
 | `manifest.json` | `8addbb372108f99b3cb829cd46872b73adbe4abd141f31ff4d89a7c14b33e4fa` |
 | `styles.css` | `6cb7460904fe171d0748e58ddb6d420741fb3d6945f26c03afc8834d80663697` |
+
+## Final candidate retest (5 December 2026)
+
+The frozen RC23 candidate `8dff379799b4ff2e336de825c3555560c1038986` and the delivered ZIP were retested before the user's update.
+
+| Fresh check | Result |
+| --- | --- |
+| Full integrated unit suite with open-handle detection | 3,903 passed, 6 existing skips, 254 suites |
+| Real Nextcloud focus with Team Folders, peer catch-up, locks, deleted-move recovery, inferred renames, Wi-Fi return and real WebSocket Push | 33 passed, 7 suites, no skips |
+| Exact ZIP in the simulated Android host, including real RC20 state upgrades and 14 real-server checks | 20 passed, no skips |
+| Apache mod_dav | 7 passed, no skips |
+| Independent code review and four targeted regression suites | No new actionable finding, 53 passed |
+| Source/test type checks, production rebuild, lint, Secretlint and whitespace | Passed |
+
+The fresh production bundle matches the ZIP byte for byte. The ZIP SHA-256 remains `3e80c9c4c6371a0932243091ace5f75d9b198dc800b4c5d3a292e81021ec2292`. No open handles were reported by these runs. This retest is a focused server run alongside the full unit suite; the earlier 360-case full Nextcloud run remains recorded above. Physical Android and native Windows acceptance are still pending. The candidate and its installable package remain at RC23.
