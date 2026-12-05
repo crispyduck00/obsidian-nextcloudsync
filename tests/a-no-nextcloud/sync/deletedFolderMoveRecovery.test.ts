@@ -5,7 +5,7 @@ import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { PendingFolderMoves } from '../../../src/sync/PendingFolderMoves';
 import { DEFAULT_SETTINGS, FileState, NetworkError, PendingFolderMove } from '../../../src/types';
 import { makeFakeAdapter } from '../support/fakeAdapter';
-import { makeSummary } from '../support/engineHarness';
+import { makeLocalAdapter, makeSummary } from '../support/engineHarness';
 
 const source = '00 Quick/111';
 const destination = '20 Workspace/111';
@@ -19,7 +19,7 @@ const file = (path: string): FileState => ({
 const flushers: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const flush of flushers.splice(0)) await flush(); });
 
-async function fixture() {
+async function fixture(isRemoteMirrorOpen?: () => boolean) {
   const adapter = makeFakeAdapter();
   const db = new StateDB(adapter, pluginDir, 'device');
   const bases = new MergeBaseStore(adapter, pluginDir, 'device');
@@ -56,7 +56,7 @@ async function fixture() {
   const statusBar = { setErrorCount: jest.fn(), setConflictCount: jest.fn(), setStatus: jest.fn() };
   const engine = new SyncEngine({
     app: { vault: { getName: () => 'vault' } }, settings, stateDB: db, localAdapter: local,
-    baseStore: bases, cleanSideStore: clean, pluginDir, configDir: '.obsidian', statusBar,
+    baseStore: bases, cleanSideStore: clean, pluginDir, configDir: '.obsidian', statusBar, isRemoteMirrorOpen,
     webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
   } as never);
   engine.rememberFolderRename(source, destination);
@@ -72,6 +72,78 @@ function expectNoContentWrites(h: Awaited<ReturnType<typeof fixture>>): void {
 }
 
 describe('Explicit recovery of an already deleted pending folder move', () => {
+  it('respects the host Mirror guard before reading or forgetting the pending move', async () => {
+    const h = await fixture(() => true);
+
+    await expect(h.engine.forgetDeletedFolderMove(h.selected)).rejects.toThrow('current sync');
+
+    expect(h.client.statFolderMovePath).not.toHaveBeenCalled();
+    expect(h.db.getPendingFolderMoves()).toEqual([h.selected]);
+    expectNoContentWrites(h);
+  });
+
+  it.each(['success', 'network blocked', 'cancelled'] as const)(
+    'keeps Android Watch retry ownership across cleanup (%s)', async outcome => {
+      const h = await fixture();
+      const path = 'other.md';
+      const local = makeLocalAdapter({ [path]: 'An unrelated local edit' });
+      Object.assign(h.local, { stat: local.stat, read: local.read, readBinary: local.readBinary });
+      Object.assign(h.client, { statFile: jest.fn(async () => null) });
+      const canUseNetwork = jest.spyOn(h.engine, 'canRunWatchSync').mockReturnValue(true);
+      h.client.statFolderMovePath.mockImplementationOnce(async () => {
+        expect(local.stat).not.toHaveBeenCalled();
+        if (outcome === 'network blocked') {
+          canUseNetwork.mockReturnValue(false);
+          throw new NetworkError(403, 'Access denied', 'PROPFIND');
+        }
+        if (outcome === 'cancelled') h.engine.requestStop();
+        return null;
+      });
+
+      // The file has entered the path lock's queue just before cleanup reserves the activity gate.
+      const watch = h.engine.syncSingleFileForMobileWatch(path);
+      const recovery = h.engine.forgetDeletedFolderMove(h.selected);
+      if (outcome === 'success') await recovery;
+      else if (outcome === 'network blocked') await expect(recovery).rejects.toMatchObject({ status: 403 });
+      else await expect(recovery).rejects.toThrow('operation changed');
+
+      expect(await watch).toBe(outcome === 'success');
+      expect(h.client.uploadFile).toHaveBeenCalledTimes(outcome === 'success' ? 1 : 0);
+      if (outcome === 'network blocked') {
+        canUseNetwork.mockReturnValue(true);
+        expect(await h.engine.syncSingleFileForMobileWatch(path)).toBe(true);
+        expect(h.client.uploadFile).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
+
+  it.each([false, true])('resumes an unrelated queued Watch edit after recovery (refused=%s)', async refused => {
+    const h = await fixture();
+    const path = 'other.md';
+    const body = 'Edited while checking the deleted move';
+    const local = makeLocalAdapter({ [path]: body });
+    const uploads: string[] = [];
+    Object.assign(h.local, { stat: local.stat, read: local.read, readBinary: local.readBinary });
+    h.client.uploadFile.mockImplementation(async (target: string, data: ArrayBuffer) => {
+      expect(target).toBe(path);
+      uploads.push(new TextDecoder().decode(data));
+    });
+    Object.assign(h.client, { statFile: jest.fn(async () => null) });
+    h.client.statFolderMovePath.mockImplementationOnce(async () => {
+      await h.engine.syncSingleFile(path);
+      expect(h.client.uploadFile).not.toHaveBeenCalled();
+      if (refused) throw new NetworkError(403, 'Access denied', 'PROPFIND');
+      return null;
+    });
+
+    const recovery = h.engine.forgetDeletedFolderMove(h.selected);
+    if (refused) await expect(recovery).rejects.toMatchObject({ status: 403 });
+    else await recovery;
+
+    expect(uploads).toEqual([body]);
+    expect(h.db.getPendingFolderMoves()).toEqual(refused ? [h.selected] : []);
+  });
+
   it('keeps an all-missing move during automatic retry and restart, including hidden 404 responses', async () => {
     const h = await fixture();
     const moves = new PendingFolderMoves({

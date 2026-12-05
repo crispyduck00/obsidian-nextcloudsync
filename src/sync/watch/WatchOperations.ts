@@ -142,12 +142,18 @@ export class WatchOperations {
 
   // Fetches the remote's current state, then hands it to the SAME classifier the full sync uses (processFile), so
   // a blind PUT can never overwrite another device's edit silently (issue #23). No decision lives here.
-  async syncSingleFile(path: string): Promise<void> {
+  async syncSingleFile(path: string, waitForRecovery?: () => Promise<boolean> | undefined): Promise<void> {
     if (this.deps.isRenameHeld?.(path)) return;
     if (this.deps.isSystemExcluded(path) || this.deps.isPluginPath(path)) return;
     if (this.skipAutomaticOperation('sync', path)) return;
     // The early exits stay OUTSIDE the lock: neither touches shared state and a no-op must not queue behind real work.
-    return this.withPathLock(path, () => this.syncSingleFileLocked(path));
+    return this.withPathLock(path, () => {
+      const recovery = waitForRecovery?.();
+      if (!recovery) return this.syncSingleFileLocked(path);
+      return recovery.then(ready => {
+        if (ready) return this.syncSingleFileLocked(path);
+      });
+    });
   }
 
   /**

@@ -10,6 +10,8 @@ For folders moving between personal storage and Team Folders or between Team Fol
 
 **Forget deleted move** clears tracking for one selected pending folder move after checking that its paths are absent on both sides and that the parent collections and sync scope still match. Recovery rejects overlap with other pending operations and leaves file content untouched. It waits for the shared activity gate in the integration.
 
+After cleanup succeeds or is refused, the existing Watch drain can resume unrelated edits and structural events once cleanup has released its lock. An engine stop leaves the deferred work parked. The integration uses the same Mirror guard as full sync and keeps Android's network retry active while cleanup owns the gate.
+
 ## Upstream base
 
 The branch extends the independent file-rename topic (`8ee80825`, `a43dccaa`) directly on upstream 1.0.18 (`21f89023fdaee58068276df3cff876fcc74a1e95`). This port extracts the existing RC folder MOVE and creation-receipt algorithms from `b63e7154`, `aa821ac5`, `7e768feb`, `dff9c855`, `3d6e4975` and `84ffdc0a`. It introduces no new sync mode, queue or timer.

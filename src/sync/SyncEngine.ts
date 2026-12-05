@@ -1084,8 +1084,16 @@ export class SyncEngine {
       0,
     );
     const retriesBefore = retryCount();
-    await this.watch.syncSingleFile(path);
-    return retryCount() <= retriesBefore;
+    let blockedAfterRecovery = false;
+    await this.watch.syncSingleFile(path, () => {
+      const recovery = this.folderMoveRecoveryPaths.length ? this.currentRun : null;
+      // Keep Android's in-flight retry until cleanup releases the gate, even if cleanup fails.
+      return recovery?.catch(() => false).then(() => {
+        blockedAfterRecovery = this.cancelled || !this.canRunWatchSync();
+        return !blockedAfterRecovery;
+      });
+    });
+    return !blockedAfterRecovery && retryCount() <= retriesBefore;
   }
 
 
@@ -1361,7 +1369,7 @@ export class SyncEngine {
 
   /** Explicitly retires one removed move; never deletes or recreates user files. */
   async forgetDeletedFolderMove(selected: PendingFolderMove): Promise<void> {
-    if (this.running) throw new Error('Wait for the current sync to finish before forgetting a move.');
+    if (this.isSyncRunning()) throw new Error('Wait for the current sync to finish before forgetting a move.');
     this.running = true;
     this.cancelled = false;
     this.folderMoveRecoveryPaths = [selected.source, selected.destination, ...(selected.attemptedDestination ? [selected.attemptedDestination] : [])];
@@ -1377,6 +1385,11 @@ export class SyncEngine {
       this.running = false;
       this.currentRun = null;
       this.folderMoveRecoveryPaths = [];
+      try {
+        if (!this.cancelled && this.canRunWatchSync()) await this.drainWatchPending();
+      } catch (err) {
+        console.warn('[SyncEngine] Deferred watch-mode sync failed:', err);
+      }
     }
   }
 
