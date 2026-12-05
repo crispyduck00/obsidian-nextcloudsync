@@ -901,6 +901,11 @@ export class SyncEngine {
       this.running = false;
       this.currentRun = null;
       this.folderMoveRecoveryPaths = [];
+      try {
+        if (!this.cancelled) await this.drainWatchPending();
+      } catch (err) {
+        console.warn('[SyncEngine] Deferred watch-mode sync failed:', err);
+      }
     }
   }
 

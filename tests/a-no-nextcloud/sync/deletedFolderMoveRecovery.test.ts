@@ -5,7 +5,7 @@ import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { PendingFolderMoves } from '../../../src/sync/PendingFolderMoves';
 import { DEFAULT_SETTINGS, FileState, NetworkError, PendingFolderMove } from '../../../src/types';
 import { makeFakeAdapter } from '../support/fakeAdapter';
-import { makeSummary } from '../support/engineHarness';
+import { makeLocalAdapter, makeSummary } from '../support/engineHarness';
 
 const source = '00 Quick/111';
 const destination = '20 Workspace/111';
@@ -72,6 +72,33 @@ function expectNoContentWrites(h: Awaited<ReturnType<typeof fixture>>): void {
 }
 
 describe('Explicit recovery of an already deleted pending folder move', () => {
+  it.each([false, true])('resumes an unrelated queued Watch edit after recovery (refused=%s)', async refused => {
+    const h = await fixture();
+    const path = 'other.md';
+    const body = 'Edited while checking the deleted move';
+    const local = makeLocalAdapter({ [path]: body });
+    const uploads: string[] = [];
+    Object.assign(h.local, { stat: local.stat, read: local.read, readBinary: local.readBinary });
+    h.client.uploadFile.mockImplementation(async (target: string, data: ArrayBuffer) => {
+      expect(target).toBe(path);
+      uploads.push(new TextDecoder().decode(data));
+    });
+    Object.assign(h.client, { statFile: jest.fn(async () => null) });
+    h.client.statFolderMovePath.mockImplementationOnce(async () => {
+      await h.engine.syncSingleFile(path);
+      expect(h.client.uploadFile).not.toHaveBeenCalled();
+      if (refused) throw new NetworkError(403, 'Access denied', 'PROPFIND');
+      return null;
+    });
+
+    const recovery = h.engine.forgetDeletedFolderMove(h.selected);
+    if (refused) await expect(recovery).rejects.toMatchObject({ status: 403 });
+    else await recovery;
+
+    expect(uploads).toEqual([body]);
+    expect(h.db.getPendingFolderMoves()).toEqual(refused ? [h.selected] : []);
+  });
+
   it('keeps an all-missing move during automatic retry and restart, including hidden 404 responses', async () => {
     const h = await fixture();
     const moves = new PendingFolderMoves({
