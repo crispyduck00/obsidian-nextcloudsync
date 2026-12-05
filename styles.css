@@ -489,6 +489,10 @@
   opacity: 1;
 }
 
+.ncs-mobile-sync-status.is-error .ncs-mobile-sync-status-icon > svg {
+  color: var(--text-error);
+}
+
 .ncs-mobile-sync-status.is-network-blocked .ncs-mobile-sync-status-icon {
   opacity: 0.82;
 }
