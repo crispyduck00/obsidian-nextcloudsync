@@ -7,6 +7,54 @@ import { recordRequests } from '../support/requestRecorder';
 import { setupWorkspace } from '../support/workspace';
 
 describeLive('Recovery of an already deleted folder move against Nextcloud', getEnv => {
+  it('leaves the remote note and persisted checkpoint intact when the Watch owner changes during cleanup', async () => {
+    const env = getEnv();
+    const { client: writer, ws } = await setupWorkspace(env);
+    try {
+      await writer.uploadFile('Source/test.md', textBuf('folder content'));
+      await writer.uploadFile('Peer.md', textBuf('keep these bytes'));
+      const id = (await writer.statFile('Peer.md'))?.fileId;
+      const d = makeDevice(env, ws.remoteBase, 'retired-watch');
+      await d.sync();
+      const checkpoint = d.stateDB.getLastSyncTime();
+      d.engine.rememberFolderRename('Source', 'Target');
+      await d.engine.flushState();
+      let entered!: () => void, release!: () => void;
+      const checking = new Promise<void>(resolve => { entered = resolve; });
+      const resume = new Promise<void>(resolve => { release = resolve; });
+      jest.spyOn(d.client, 'inspectDirectory').mockImplementationOnce(async () => {
+        entered();
+        await resume;
+        throw new NetworkError(403, '', 'PROPFIND');
+      });
+      const cleanup = d.engine.forgetDeletedFolderMove(d.stateDB.getPendingFolderMoves()[0]);
+      const refused = expect(cleanup).rejects.toThrow();
+      await checking;
+      await d.vault.adapter.remove('Peer.md');
+      let owner = d.engine;
+      const watch = d.engine.syncForWatchRecovery(true, () => owner === d.engine);
+      d.engine.requestStop();
+      const replacement = await restartDevice(env, ws.remoteBase, d);
+      owner = replacement.engine;
+      const recorder = recordRequests();
+      try {
+        release();
+        await refused;
+        const recovered = await watch;
+        expect(recorder.requests).toEqual([]);
+        expect(recovered).toBe(false);
+      } finally {
+        recorder.restore();
+      }
+      const reloaded = await restartDevice(env, ws.remoteBase, replacement);
+      expect([d, replacement, reloaded].map(device => device.stateDB.getLastSyncTime())).toEqual(Array(3).fill(checkpoint));
+      expect((await writer.statFile('Peer.md'))?.fileId).toBe(id);
+      expect(await writer.downloadFile('Peer.md')).toEqual(textBuf('keep these bytes'));
+    } finally {
+      await cleanupWorkspace(writer, ws);
+    }
+  });
+
   it('forgets only a deleted move and does not recreate or delete anything after restart and sync', async () => {
     const env = getEnv();
     const { client: writer, ws } = await setupWorkspace(env);

@@ -31,12 +31,12 @@ function host({ running = true, newDelay = 0, ignoredPath = '' } = {}) {
     forgetFolderDeletion: jest.fn(), rememberFolderRename: jest.fn(), rememberFileRename: jest.fn(),
     createSingleFolderForMobileWatch: jest.fn(async (_path: string) => true),
     retryMovesIntoFolder: jest.fn(async (_path: string) => undefined),
-    syncForWatchRecovery: jest.fn(async () => true), syncSingleFileForMobileWatch: jest.fn(async () => true) };
+    syncForWatchRecovery: jest.fn(async (_fresh: boolean, _isCurrent: () => boolean) => true), syncSingleFileForMobileWatch: jest.fn(async () => true) };
   const self = { app: {
     vault: { configDir: '.obsidian', on: (event: string, fn: (file: TFile | TFolder, oldPath?: string) => void) => events.set(event, fn) },
     workspace: { on: (event: string, fn: (editor: unknown, info: { file: TFile | null }) => void) => editorEvents.set(event, fn) },
   },
-    settings: { watchOnChangeEnabled: true, watchDebounceSeconds: 0 }, syncEngine: engine,
+    settings: { serverUrl: 'server', username: 'before', watchOnChangeEnabled: true, watchDebounceSeconds: 0 }, syncEngine: engine as typeof engine | undefined,
     localCreations: grace,
     lastLocalEdit: new Map(), logger: { log: () => undefined }, registerEvent: () => undefined,
     localAdapter: { cancelAfterIgnore: () => undefined, shouldIgnore: (path: string) => path === ignoredPath },
@@ -44,7 +44,7 @@ function host({ running = true, newDelay = 0, ignoredPath = '' } = {}) {
   new Function('Platform', 'TFile', 'TFolder', 'MobileWatchLifecycle', 'isWatchModeActive', 'isUnderPluginsDir', 'isSyncTmpPath', 'WatchFileQueue', 'document', 'isActiveOwnLog', body)
     .call(self, { isMobile: true, isIosApp: false }, TFile, TFolder, MobileWatchLifecycle, isWatchModeActive,
       isUnderPluginsDir, () => false, WatchFileQueue, { hidden: false }, () => false);
-  return { events, editorEvents, engine, edits: self.lastLocalEdit };
+  return { self, events, editorEvents, engine, edits: self.lastLocalEdit };
 }
 
 it('keeps plugin temp/status and folder events out of Android recovery during a full sync', async () => {
@@ -123,4 +123,18 @@ it.each(['editor-first', 'save-first'])('coalesces overlapping editor and vault 
   await jest.advanceTimersByTimeAsync(1);
   expect(h.engine.syncSingleFileForMobileWatch.mock.calls).toEqual([[file.path]]);
   expect(h.engine.syncForWatchRecovery).not.toHaveBeenCalled();
+});
+
+it.each(['replacement', 'unload', 'account', 'server', 'disabled'])('invalidates a queued Android deletion on %s', change => {
+  const h = host();
+  h.events.get('delete')!(new File('notes/to-remove.md'));
+  const [fresh, isCurrent] = h.engine.syncForWatchRecovery.mock.calls[0];
+  expect(fresh).toBe(true);
+  expect(isCurrent()).toBe(true);
+  if (change === 'replacement') h.self.syncEngine = { ...h.engine };
+  if (change === 'unload') h.self.syncEngine = undefined;
+  if (change === 'account') h.self.settings.username = 'after';
+  if (change === 'server') h.self.settings.serverUrl = 'other';
+  if (change === 'disabled') h.self.settings.watchOnChangeEnabled = false;
+  expect(isCurrent()).toBe(false);
 });

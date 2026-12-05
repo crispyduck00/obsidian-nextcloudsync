@@ -18,3 +18,5 @@ Keep Android opt-in migration and existing saved choices. Preserve upstream cell
 TypeScript build checks, ESLint and the changed/added Nextcloud-independent tests run for this topic before integration. The combined tree additionally runs the full public suite and regression scenarios. Exact counts and toolchain are recorded in the integration validation document.
 
 Live Group Folder/internal-share, Nextcloud version-count and Windows/Android checks remain required for stable promotion. Existing 0.1.1 real-device tests are the preserved baseline; they are not claimed as tests of this new candidate.
+
+A queued structural recovery rechecks the host engine, account, endpoint and Watch setting before starting a successor and before acknowledging completion. A retired engine cannot resume reconciliation after a reload or account switch. The same active engine can resume after temporary maintenance.

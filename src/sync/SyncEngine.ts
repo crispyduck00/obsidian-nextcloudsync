@@ -1026,29 +1026,17 @@ export class SyncEngine {
    * already have passed the affected path, so wait for it to settle and then use/start a successor.
    * Either way this is the ordinary full-sync path; Watch owns no separate merge/reconcile rules.
    */
-  async syncForWatchRecovery(requireFreshAfterCurrent = false): Promise<boolean> {
-    const current = this.currentRun;
-    if (current) {
-      try {
-        const completed = await current;
-        if (!requireFreshAfterCurrent) return completed;
-      } catch {
-        if (!requireFreshAfterCurrent) return false;
-        // A structural event occurred during the failed run; retry below with a fresh full sync.
-      }
-
-      // Another authoritative run may have started after the old one settled (resume/push/manual).
-      // Because that successor necessarily began after the structural event, it is fresh enough.
-      const successor = this.currentRun;
-      if (successor) {
-        try {
-          return await successor;
-        } catch {
-          return false;
-        }
-      }
+  async syncForWatchRecovery(requireFreshAfterCurrent = false, isCurrent: () => boolean = () => true): Promise<boolean> {
+    let run = this.currentRun;
+    if (run && requireFreshAfterCurrent) {
+      // The event may have arrived after the current scan passed this path. A successor is fresh enough.
+      await run.catch(() => false);
+      run = this.currentRun;
     }
-    return this.syncManualWithResult();
+    // A detached Watch must never start another scan or acknowledge work for its replacement.
+    if (!isCurrent()) return false;
+    const completed = run ? await run.catch(() => false) : await this.syncManualWithResult();
+    return completed && isCurrent();
   }
 
   private logSessionErrors(summary: SyncSessionSummary): void {
