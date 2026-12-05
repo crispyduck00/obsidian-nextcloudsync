@@ -6,6 +6,8 @@ Keep the compact Android action-strip status.
 
 Retain idle, syncing, conflict, network and error states. The combined build composes lightweight Watch/Push outcome presentation with the same existing status surfaces.
 
+RC21 uses the theme error color for the foreground SVG when sync enters the error state. This makes blocked moves easier to spot in the Android action strip. Client Push still controls the separate connection background.
+
 ## Upstream base and independence
 
 - Base: upstream `1.0.18`, commit `21f89023fdaee58068276df3cff876fcc74a1e95`.
