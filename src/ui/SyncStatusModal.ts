@@ -36,6 +36,12 @@ export class KeyedBusyGate {
 
 const BULK_RESOLVE_KEY = 'bulk';
 
+const FOLDER_LABEL = {
+  created: 'Folder created',
+  deleted: 'Folder removed',
+  moved: 'Folder moved',
+};
+
 const OP_LABEL: Record<SyncFileOp, { icon: string; text: string }> = {
   uploaded: { icon: '↑', text: 'Uploaded' },
   downloaded: { icon: '↓', text: 'Downloaded' },
@@ -174,7 +180,7 @@ export class SyncStatusModal extends Modal {
 
     if (history.length === 0) {
       contentEl.createEl('p', {
-        text: 'No files synced in the last 24 hours.',
+        text: 'No sync activity in the last 24 hours.',
         cls: 'setting-item-description',
       });
       return;
@@ -192,16 +198,23 @@ export class SyncStatusModal extends Modal {
       }
       for (const e of group.entries) {
         const op = OP_LABEL[e.op];
+        const folderLabel = e.folderAction && FOLDER_LABEL[e.folderAction];
+        const path = e.movedFrom ? `${e.movedFrom} → ${e.path}` : e.path;
+        const label = folderLabel ?? op.text;
         const row = list.createDiv({ cls: 'ncs-status-row' });
         const line = row.createDiv({ cls: 'ncs-history-line' });
-        line.createSpan({ cls: 'ncs-history-icon', text: op.icon, attr: { 'aria-label': op.text, title: op.text } });
-        line.createSpan({ cls: 'ncs-history-path', text: e.path });
+        line.createSpan({
+          cls: 'ncs-history-icon',
+          text: e.folderAction === 'moved' ? '↪' : op.icon,
+          attr: { 'aria-label': label, title: label },
+        });
+        line.createSpan({ cls: 'ncs-history-path', text: folderLabel ? `${folderLabel} · ${path}` : path });
         line.createSpan({ cls: 'ncs-history-time', text: formatClock24(e.at, now) });
         if (e.op === 'error' && e.message) {
           row.createDiv({ text: e.message, cls: 'setting-item-description ncs-history-errmsg' });
         }
-        // Deleted files no longer exist locally — don't make them clickable (would recreate the note).
-        if (e.op === 'deleted') {
+        // Folder activity and deletions should never open a note.
+        if (folderLabel || e.op === 'deleted') {
           row.addClass('ncs-status-row-static');
         } else {
           row.addEventListener('click', () => {

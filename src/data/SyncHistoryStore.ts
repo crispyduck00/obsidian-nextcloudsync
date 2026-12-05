@@ -5,7 +5,7 @@ const TMP_SUFFIX = '.tmp';
 const DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_MAX_ENTRIES = 2000;
 
-// Rolling 24h log of per-file sync outcomes for the status dialog; flushed once at session end.
+// Rolling 24h log of sync outcomes for the status dialog; flushed once at session end.
 export class SyncHistoryStore {
   private entries: SyncHistoryEntry[] = [];
   private readonly filePath: string;
@@ -55,6 +55,8 @@ export class SyncHistoryStore {
     if (message) entry.message = message;
     if (runStartedAt !== undefined) entry.runStartedAt = runStartedAt;
     if (detail) {
+      if (detail.folderAction !== undefined) entry.folderAction = detail.folderAction;
+      if (detail.movedFrom !== undefined) entry.movedFrom = detail.movedFrom;
       if (detail.localHash !== undefined) entry.localHash = detail.localHash;
       if (detail.remoteId !== undefined) entry.remoteId = detail.remoteId;
       if (detail.remoteIdType !== undefined) entry.remoteIdType = detail.remoteIdType;

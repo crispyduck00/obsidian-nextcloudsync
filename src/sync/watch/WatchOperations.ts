@@ -255,15 +255,25 @@ export class WatchOperations {
     const conn = await this.deps.connect();
     this.begin();
     try {
-      await conn.client.createDirectory(path);
+      const creation = await conn.client.createDirectory(path);
       this.deps.stateDB.setDir({ path, remoteFileId: null });
       this.deps.stateDB.requestSave();
-      void this.deps.logger?.log(`watch: folder created → MKCOL ${path}`);
+      if (creation === 'created') {
+        this.deps.journal.recordHistory(path, 'uploaded', undefined, { folderAction: 'created' });
+        await this.saveFolderActivity();
+        void this.deps.logger?.log(`watch: folder created → MKCOL ${path}`);
+      }
     } catch (err) {
       console.warn(`[SyncEngine] Single-folder create failed for ${path}:`, err);
     } finally {
       this.end();
     }
+  }
+
+  private async saveFolderActivity(): Promise<void> {
+    await this.deps.historyStore?.save().catch(err => {
+      console.warn('[SyncEngine] Could not save folder activity:', err);
+    });
   }
 
   // Only a TRACKED folder is propagated; an untracked one was never on the server. The remote delete routes
@@ -309,6 +319,8 @@ export class WatchOperations {
       this.deps.stateDB.deleteDir(oldPath);
       this.deps.stateDB.setDir({ path: newPath, remoteFileId: null });
       this.deps.stateDB.requestSave();
+      this.deps.journal.recordHistory(newPath, 'uploaded', undefined, { folderAction: 'moved', movedFrom: oldPath });
+      await this.saveFolderActivity();
       void this.deps.logger?.log(`watch: folder renamed → MOVE ${oldPath} → ${newPath}`);
     } catch (err) {
       console.warn(`[SyncEngine] Single-folder rename failed ${oldPath} → ${newPath}:`, err);
