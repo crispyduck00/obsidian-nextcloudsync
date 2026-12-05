@@ -4,7 +4,7 @@
 
 ## Current candidate status
 
-**RC22 (`0.2.0-rc.22`) is ready for a separate test vault. Hold live rollout.** It resumes deferred Watch work after deleted-move cleanup and uses the existing Mirror guard. Android retains its retry if connectivity changes during cleanup. The focused real Nextcloud tests and the built package passed. The wider Nextcloud matrix reproduced an existing same-ETag inferred file-rename issue on both RC21 and RC22. [RC22 validation and manual package](RC22-VALIDATION.md)
+**RC22 (`0.2.0-rc.22`) is ready for a separate test vault. Hold live rollout.** It resumes deferred Watch work after deleted-move cleanup and uses the existing Mirror guard. Android retains its retry if connectivity changes during cleanup. The wider retest reproduced two issues shared with RC21. An inferred file rename can trust an unchanged ETag after an intervening edit, and a stopped Android engine can resume structural reconciliation after teardown. [RC22 validation and manual package](RC22-VALIDATION.md)
 
 ## RC21 validation history
 

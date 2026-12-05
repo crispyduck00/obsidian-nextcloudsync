@@ -1,6 +1,6 @@
 # RC22 Watch recovery validation
 
-5 December 2026. **RC22 is ready for a separate test vault. Hold live rollout.** The RC21 Watch and Mirror findings are corrected. The real Nextcloud matrix also exposed an older inferred file-rename defect that is still present.
+5 December 2026. **RC22 is ready for a separate test vault. Hold live rollout.** The RC21 Watch and Mirror findings are corrected. The pre-live assessment documents two defects that are present in both candidates. See the [additional edge-case run](#additional-pre-live-edge-case-run) for the engine teardown case.
 
 ## Change and Git ownership
 
@@ -37,6 +37,32 @@ The full standalone-topic run has four failing suites that also fail on its unch
 `pendingFileRenameRecovery.b1.test.ts` failed once in the full matrix. It expects a conflict hold when the plugin infers a local file rename and a second device has meanwhile changed the server file. If the second write has the same size and lands in the same second, Nextcloud can report the same ETag with a different checksum. The current ETag shortcut can then send a MOVE after the contradictory checksum has been treated as untrusted. The reproduction checks the server checksum and ETag before reconciliation and records the actual DAV response.
 
 The isolated original suite passed 7 of 7 on each build. Five diagnostic repetitions on each build yielded three unchanged-ETag cases with a MOVE on frozen RC21 and two on RC22. All five preserved the original file ID and newer remote contents at the new path. With distinct ETags, all five other probes correctly held the inferred move. This code path is shared by the two candidates and is separate from the cleanup fix. Keep it as a separate review item before live rollout.
+
+## Additional pre-live edge-case run
+
+The run used [frozen RC22](https://github.com/crispyduck00/obsidian-nextcloudsync/tree/e650986103a7611e50ad371dedd097ba55e22cef) and the original ZIP. ZIP checksums, source and test type checks, lint, Secretlint and a fresh production build passed. Both built assets matched the exact ZIP bytes. The full unit suite again passed 3,888 cases across 254 suites, with six existing skips and no open handles. Apache mod_dav 2.4.71 passed all seven tests with no open handles.
+
+The real Nextcloud run used two Jest workers and completed in about 390 seconds. All 75 tracked suites and the two additional overlap tests yielded 360 passes, one failure and 15 existing skips. The failure was the same inferred rename assertion as above. The native Team Folder, identity, lock, lost-response, permission, recovery, Wi-Fi and real WebSocket Push cases passed. Jest reported a worker forced closed at the end of the broad run. The focused run with open-handle detection reported none.
+
+Thirteen additional real-server diagnostic probes ran twice. These are checks of observed behavior and data integrity. In the recorded replay, four of five same-length edits shared the original ETag and were followed by a MOVE. A controlled upload with the original size and identical timestamp reproduced the MOVE despite a changed server checksum. Changing either the file size or timestamp produced a fresh ETag and held the rename. The unchanged-file control moved as expected. All controls retained the proper server bytes and original file ID.
+
+The exact ZIP passed 26 upgrade and edge-case checks in a simulated Android Obsidian host, including nine with a real Nextcloud server. Additional probes covered an overlapping Mirror that is then canceled, queued edits while offline and hidden, and sequential cleanup of two independent moves. On foreground return, the two queued notes uploaded their latest bytes once each. The native MOVE sequence preserved folder and note identities, attachments and an empty child folder. A genuine permissions failure retained the source and local draft through restart, then succeeded after the Team Folder ACL was restored.
+
+With two devices editing the same unrelated note during cleanup, the normal conflict resolver preserved both edits with conflict markers and kept the Nextcloud file ID. Restoring a remote path before its absence check correctly kept the pending move. When a peer restored the source or destination immediately after that path's final absence check, cleanup cleared the pending move. Neither cleanup performed a MOVE or DELETE. An ordinary sync downloaded the restored note with its exact bytes and original restored ID in both cases. The three restore controls had the same outcomes on RC21.
+
+### Android structural Watch after engine teardown
+
+With the exact RC21 and RC22 bundles running in a simulated Android Obsidian host, pause **Forget deleted move** during a remote path check. Emit an unrelated local deletion through the registered Android Vault event, then reinitialize or unload the plugin before the remote response arrives. Structural Watch awaits the current cleanup and requests a fresh scan. After teardown, the detached engine can clear its stop flag and start that scan.
+
+Both bundles reproduced all three variants: reinitialization with a refused cleanup request, unload with a refused cleanup request and reinitialization with absent-path replies. The detached scan made four directory probes and a sync REPORT in each variant. In the absent-path variant, six reads that belonged to the original cleanup also finished after stop. The test deliberately refused the REPORT. No content writes occurred in these probes. The stopped engine still advanced the persisted sync timestamp, which no longer matched the replacement engine's in-memory state.
+
+Both matched controls without the unrelated Android deletion produced zero DAV requests after stop and kept the persisted timestamp on reinitialization and unload.
+
+Both exact bundles also reproduced the reinitialization case with a real, disposable Nextcloud vault. The cleanup refusal was injected to control the order. The detached engine then issued a successful DAV DELETE (HTTP 204) for the note the test had deleted locally before reinitialization. The other test note retained its ID and exact contents. In each run the stopped engine advanced its timestamp on disk while the replacement's in-memory timestamp stayed at the original value. A separate reverse-order Mirror probe passed on RC22. Mirror waited for cleanup, then the still-current engine reconciled the structural event after Mirror closed.
+
+The release check for this path is that reload, unload and account replacement leave a detached engine unable to start a new scan or persist new state. A live engine must still follow up on structural changes after an ordinary cleanup. This lifecycle issue and the same-ETag rename issue both precede RC22.
+
+The Android host was simulated throughout. A physical Android client and native Windows integration remain untested. The executor continues to deny the Unix domain socket needed to start desktop Obsidian.
 
 ## Manual package
 
