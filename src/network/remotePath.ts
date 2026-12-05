@@ -82,8 +82,11 @@ export async function ensureRemoteDir(
   ctx: { baseUrl: string; authHeader: string; timeoutMs?: number },
   remoteFilePath: string,
   createdCache: RemoteDirCache,
-): Promise<void> {
-  for (const dir of ancestorsOf(remoteFilePath)) {
+): Promise<'created' | undefined> {
+  const directories = ancestorsOf(remoteFilePath);
+  const target = directories.at(-1);
+  let created: 'created' | undefined;
+  for (const dir of directories) {
     await createdCache.ensure(dir, async (path) => {
       const res = await requestUrlWithTimeout({
         url: encodeRemoteUrl(ctx.baseUrl, path),
@@ -91,9 +94,11 @@ export async function ensureRemoteDir(
         headers: { Authorization: ctx.authHeader, ...NO_CACHE_HEADERS },
         throw: false,
       }, ctx.timeoutMs ?? 0);
+      if (res.status === 201 && path === target) created = 'created';
       return res.status;
     });
   }
+  return created;
 }
 
 // Prepares a retry of a write whose parent the server says is missing (PUT/MOVE 404/409): forgets cached ancestors (another device may

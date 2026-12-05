@@ -90,9 +90,9 @@ export class DirectoryReconciler {
     for (const p of mkcolRemote.sort(shallowFirst)) {
       if (this.deps.isCancelled()) break;
       try {
-        await client.createDirectory(p);
+        const creation = await client.createDirectory(p);
         this.deps.stateDB.setDir({ path: p, remoteFileId: remoteDirs.get(p)?.fileId ?? null });
-        this.deps.journal.recordHistory(p, 'uploaded');
+        if (creation === 'created') this.deps.journal.recordHistory(p, 'uploaded', undefined, { folderAction: 'created' });
       } catch (err) {
         summary.errorCount++;
         summary.errors.push({ path: p, message: `dir create (remote) failed: ${(err as Error).message}` });
@@ -104,7 +104,7 @@ export class DirectoryReconciler {
       try {
         await this.deps.app.vault.adapter.mkdir(normalizePath(p));
         this.deps.stateDB.setDir({ path: p, remoteFileId: remoteDirs.get(p)?.fileId ?? null });
-        this.deps.journal.recordHistory(p, 'downloaded');
+        this.deps.journal.recordHistory(p, 'downloaded', undefined, { folderAction: 'created' });
       } catch (err) {
         summary.errorCount++;
         summary.errors.push({ path: p, message: `dir create (local) failed: ${(err as Error).message}` });
@@ -123,7 +123,7 @@ export class DirectoryReconciler {
         await client.deleteCollection(p);
         this.deps.stateDB.deleteDir(p);
         summary.deletedCount++;
-        this.deps.journal.recordHistory(p, 'deleted');
+        this.deps.journal.recordHistory(p, 'deleted', undefined, { folderAction: 'deleted' });
       } catch (err) {
         summary.errorCount++;
         summary.errors.push({ path: p, message: `dir delete (remote) failed: ${(err as Error).message}` });
@@ -149,7 +149,7 @@ export class DirectoryReconciler {
         // Our own trash is not a user deletion: leftover child rows would be read next sync as local
         // deletions and pushed to the server.
         this.forgetSubtree(p);
-        this.deps.journal.recordHistory(p, 'deleted');
+        this.deps.journal.recordHistory(p, 'deleted', undefined, { folderAction: 'deleted' });
       } catch (err) {
         summary.errorCount++;
         summary.errors.push({ path: p, message: `dir delete (local) failed: ${(err as Error).message}` });

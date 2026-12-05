@@ -18,7 +18,7 @@ function settings(over: Partial<DavSyncSettings> = {}): DavSyncSettings {
 function makeEngine(opts: { tracked?: DirState[]; settings?: DavSyncSettings } = {}) {
   const dirs = new Map<string, DirState>((opts.tracked ?? []).map((d) => [d.path, d]));
   const client = {
-    createDirectory: jest.fn(async () => undefined),
+    createDirectory: jest.fn<Promise<'created' | undefined>, [string]>(async () => undefined),
     deleteCollection: jest.fn(async () => undefined),
     moveFile: jest.fn(async () => undefined),
   };
@@ -31,23 +31,32 @@ function makeEngine(opts: { tracked?: DirState[]; settings?: DavSyncSettings } =
     getAllDirs: () => [...dirs.values()],
     requestSave: jest.fn(),
   };
+  const historyStore = { record: jest.fn(), save: jest.fn(async () => undefined) };
   const engine = new SyncEngine({
     app: { vault: { adapter: {} }, fileManager: {} }, settings: opts.settings ?? settings(),
-    localAdapter: {}, stateDB, statusBar,
+    localAdapter: {}, stateDB, statusBar, historyStore,
     webdavFactory: { createClient: jest.fn(async () => ({ client, features })) },
     onFeatures: jest.fn(), pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
   } as never);
-  return { engine, client, statusBar, dirs };
+  return { engine, client, statusBar, dirs, historyStore };
 }
 
 const dirState = (path: string): DirState => ({ path, remoteFileId: null });
 
 describe('[SPEC:WF-1] SyncEngine.createSingleFolder', () => {
-  it('creates the folder on the remote (MKCOL) and tracks it', async () => {
-    const { engine, client, dirs } = makeEngine();
+  it('records and saves the empty folder creation once, even when Watch repeats it', async () => {
+    const { engine, client, dirs, historyStore } = makeEngine();
+    client.createDirectory.mockResolvedValueOnce('created');
     await engine.createSingleFolder('Notes/2026');
+    await engine.createSingleFolder('Notes/2026');
+
     expect(client.createDirectory).toHaveBeenCalledWith('Notes/2026');
     expect(dirs.has('Notes/2026')).toBe(true);
+    expect(historyStore.record).toHaveBeenCalledTimes(1);
+    expect(historyStore.record).toHaveBeenCalledWith(
+      'Notes/2026', 'uploaded', expect.any(Number), undefined, { folderAction: 'created' }, expect.any(Number),
+    );
+    expect(historyStore.save).toHaveBeenCalledTimes(1);
   });
 
   it('is idempotent: a failing MKCOL (already exists) is swallowed, not thrown', async () => {
