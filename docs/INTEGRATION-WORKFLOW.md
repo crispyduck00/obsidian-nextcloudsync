@@ -4,6 +4,10 @@
 
 ## Current candidate status
 
+**RC22 (`0.2.0-rc.22`) is ready for a separate test vault. Hold live rollout.** It resumes deferred Watch work after deleted-move cleanup and uses the existing Mirror guard. Android retains its retry if connectivity changes during cleanup. The focused real Nextcloud tests and the built package passed. The wider Nextcloud matrix reproduced an existing same-ETag inferred file-rename issue on both RC21 and RC22. [RC22 validation and manual package](RC22-VALIDATION.md)
+
+## RC21 validation history
+
 **RC21 (`0.2.0-rc.21`) prepares Quick and Team Folder moves for a controlled test-vault run.** Ordinary folders can move between personal storage and Team Folders or between Team Folders. Sync Status can clear one pending folder move after its paths have been removed on both sides. Android shows sync errors in the theme’s error color.
 
 The changes belong to `fixes/persistent-file-renames` ([Draft PR #38](https://github.com/crispyduck00/obsidian-nextcloudsync/pull/38)) and `features/mobile-sync-status` ([Draft PR #15](https://github.com/crispyduck00/obsidian-nextcloudsync/pull/15)). Both branches remain directly based on upstream 1.0.18. The integration connects recovery to the shared activity gate, Watch events and the vault availability check. The maintained selection remains 29 topics.
