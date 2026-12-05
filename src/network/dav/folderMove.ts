@@ -61,8 +61,13 @@ export class FolderMoveDav {
     for (const path of separateParents) {
       const parent = await this.statProp(path);
       if (!parent || !readIsCollection(parent)) throw new FolderMoveBlockedError('retry');
-      // An ancestor mount is a valid source/destination container. Only the moved
-      // tree itself must contain no mount roots (checked by inspectSource).
+      // Only a recognized Team Folder may be crossed. Other mount backends can
+      // implement MOVE differently, and missing metadata cannot establish the boundary.
+      const mountRoot = parent.getElementsByTagNameNS(NC_NS, 'is-mount-root')[0]?.textContent;
+      const mountType = parent.getElementsByTagNameNS(NC_NS, 'mount-type')[0]?.textContent;
+      if (mountRoot !== 'false' && !(mountRoot === 'true' && mountType === 'group')) {
+        throw new FolderMoveBlockedError('protected');
+      }
     }
     if (!await canSend()) throw new FolderMoveBlockedError('retry');
     const locked = await this.requests.send(source, 'LOCK', { ...XML, Depth: '0', Timeout: 'Second-60', 'If-Match': '*' }, LOCK);
