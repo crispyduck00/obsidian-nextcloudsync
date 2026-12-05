@@ -4,6 +4,14 @@
 
 ## Current candidate status
 
+**RC21 (`0.2.0-rc.21`) prepares Quick and Team Folder moves for a controlled test-vault run.** Ordinary folders can move between personal storage and Team Folders or between Team Folders. Sync Status can clear one pending folder move after its paths have been removed on both sides. Android shows sync errors in the theme’s error color.
+
+The changes belong to `fixes/persistent-file-renames` ([Draft PR #38](https://github.com/crispyduck00/obsidian-nextcloudsync/pull/38)) and `features/mobile-sync-status` ([Draft PR #15](https://github.com/crispyduck00/obsidian-nextcloudsync/pull/15)). Both branches remain directly based on upstream 1.0.18. The integration connects recovery to the shared activity gate, Watch events and the vault availability check. The maintained selection remains 29 topics.
+
+The frozen integration passed 3,882 unit cases with six existing optional skips, 16 live folder cases and one additional read-only Group Folder retry case. The built plugin also passed an RC20 state upgrade and recovery test in a simulated Android host. [RC21 validation and manual package](RC21-VALIDATION.md) records the source tree, checks, installation and device test.
+
+## RC20 validation history
+
 **RC20 passed its frozen-source CI and is ready for a controlled test-vault run.** It adds only the manual-first setup gate requested after the RC19 device-copy test. A newly configured device without usable sync state does not run automatic full or Watch operations until a successful manual Sync now or Mirror from remote. There is no setup wizard or mirror-to-remote feature. Existing conflict strategies remain unchanged.
 
 The independent fix is `fixes/initial-manual-sync`, head `4281206254a20fd9fc60f0f64f3fa92b8b59408a` (Draft PR #44), directly on pristine upstream 1.0.18. The maintained selection is now 29 topics: six features, twenty-two fixes and the fork-documentation topic. Push and activity-gate adaptations are composed in the integration; four integration-only tests cover full/targeted Push, Watch recovery and the periodic timer.

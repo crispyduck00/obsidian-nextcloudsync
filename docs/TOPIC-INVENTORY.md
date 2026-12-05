@@ -9,7 +9,7 @@ The exact integrated set is established by Git ancestry and the candidate, not b
 | Topic | Head | Draft PR |
 | --- | --- | --- |
 | `features/client-push` | `ad00fe975f7dc8d04156cb6848ed78e1842a8126` | #13 |
-| `features/mobile-sync-status` | `a57c82287254d41a5f5d5b0881c76153ac1e5cdc` | #15 |
+| `features/mobile-sync-status` | `c06236ea98ab5407ffc07d764db425fc0fddc168` | #15 |
 | `features/mobile-watch` | `8341989497075ce51aaf96076491d986b1587baa` | #14 |
 | `features/new-item-delay` | `e17dc68f8d6c5d3ae1acf2489c26e5c300225a83` | #34 |
 | `features/version-history` | `dd96592b8a89434e03285c642b0936d3dd5131fe` | #16 |
@@ -23,7 +23,7 @@ The exact integrated set is established by Git ancestry and the candidate, not b
 | `fixes/local-vault-availability` | `6ad8e13df168d706ca34a85ac2c73d6a420e3692` | #37 |
 | `fixes/optional-settings-mockup-test` | `b2d9524ee1ffc0d4d8335631d7db890e6a24816f` | #9 |
 | `fixes/oversize-root-etag` | `4908a8551a90741c00208612edb88ee716bf98a9` | #32 |
-| `fixes/persistent-file-renames` | `388ac755a000b0772407f073cf988d4850742f18` | #38 |
+| `fixes/persistent-file-renames` | `3835f8df61f5a55bd453df2c7b7da868d34fea9c` | #38 |
 | `fixes/preserve-prefix-merges` | `764ebc1b5aa889abdf196639046fffb58b0beffb` | #39 |
 | `fixes/refresh-remote-file-identity` | `a6b0414807fbefb8a30c8e77e235f2b63dfd5332` | #3 |
 | `fixes/remote-file-id-index` | `ae1d2cfea32e66ca41092535f5b9788d312cd9d8` | #30 |
