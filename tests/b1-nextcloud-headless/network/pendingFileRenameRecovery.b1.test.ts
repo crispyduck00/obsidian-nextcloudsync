@@ -31,12 +31,14 @@ describeLive('File rename recovery and conflicts on Nextcloud', getEnv => {
     const env = getEnv();
     const { ws, client } = await setupWorkspace(env);
     try {
-      await client.uploadFile('Old.md', textBuf('initial\n'));
+      // Freeze X-OC-MTime so identical-length revisions can share a Nextcloud ETag.
+      const mtime = 1_700_000_000_000;
+      await client.uploadFile('Old.md', textBuf('initial\n'), mtime);
       const d = makeDevice(env, ws.name, 'unobserved-peer-edit');
       await d.sync();
       const originalId = (await client.statFile('Old.md'))?.fileId;
       await d.vault.adapter.rename('Old.md', 'New.md');
-      await client.uploadFile('Old.md', textBuf('updated\n'));
+      await client.uploadFile('Old.md', textBuf('updated\n'), mtime);
 
       await d.sync();
 

@@ -27,3 +27,5 @@ Tests stay in the general test suites: the rename algorithm and network creation
 ## Validation
 
 The focused default suite covers durable file renames, Watch folder operations and Wi-Fi gates, transfer identity indexing, first-upload creation times, and held directory reconciliation. Separate network regressions cover conditional PUT/chunk assembly, acknowledged MKCOL receipts, rejection, lost responses, request caching and scope. Real Nextcloud tests cover persistent nested folder moves and file/folder renames overlapping the first creation. The integration additionally verifies the composed runtime against the already tested RC15 source.
+
+For a scan-inferred or legacy same-directory file rename, equal length, ETag or a reported checksum can survive a peer edit. Before sending MOVE, compare the remote body with the tracked SHA-256, within the existing 20 MiB hashing limit. An unavailable body keeps the intent pending. An observed Obsidian rename continues to use its explicit intent and existing preconditions.
