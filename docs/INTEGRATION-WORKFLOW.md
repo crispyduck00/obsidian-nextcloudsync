@@ -4,6 +4,10 @@
 
 ## Current candidate status
 
+**RC23 (`0.2.0-rc.23`) is the manual candidate for a separate test vault.** Before an inferred file MOVE, the engine verifies the source bytes. Android structural Watch rechecks that its engine and account are still current. The selected topics and draft PRs remain the same. [Plan, regression evidence and package](RC23-VALIDATION.md)
+
+## RC22 validation history
+
 **RC22 (`0.2.0-rc.22`) is ready for a separate test vault. Hold live rollout.** It resumes deferred Watch work after deleted-move cleanup and uses the existing Mirror guard. Android retains its retry if connectivity changes during cleanup. The wider retest reproduced two issues shared with RC21. An inferred file rename can trust an unchanged ETag after an intervening edit, and a stopped Android engine can resume structural reconciliation after teardown. [RC22 validation and manual package](RC22-VALIDATION.md)
 
 ## RC21 validation history
