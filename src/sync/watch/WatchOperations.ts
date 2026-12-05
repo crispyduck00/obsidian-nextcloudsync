@@ -382,18 +382,28 @@ export class WatchOperations {
         const conn = await this.deps.connect();
         await assertTrackedParentReadable(conn.client, this.deps.stateDB, path, true);
         if (this.deps.isRenameHeld?.(path)) return;
-        await conn.client.createDirectory(path); // idempotent: existing folder → harmless
+        const creation = await conn.client.createDirectory(path); // idempotent: existing folder → harmless
         if (!this.deps.stateDB.getDir(path)?.remoteFileId) {
           const current = await conn.client.statFolderMovePath?.(path);
           if (!this.deps.isRenameHeld?.(path)) this.deps.stateDB.setDir({ path, remoteFileId: current?.directoryId ?? null });
         }
         this.deps.stateDB.requestSave(); // coalesced watch-mode save
-        void this.deps.logger?.log(`watch: folder created → MKCOL ${path}`);
+        if (creation === 'created') {
+          this.deps.journal.recordHistory(path, 'uploaded', undefined, { folderAction: 'created' });
+          await this.saveFolderActivity();
+          void this.deps.logger?.log(`watch: folder created → MKCOL ${path}`);
+        }
       } catch (err) {
         console.warn(`[SyncEngine] Single-folder create failed for ${path}:`, err);
       } finally {
         this.end();
       }
+    });
+  }
+
+  private async saveFolderActivity(): Promise<void> {
+    await this.deps.historyStore?.save().catch(err => {
+      console.warn('[SyncEngine] Could not save folder activity:', err);
     });
   }
 

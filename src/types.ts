@@ -362,13 +362,16 @@ export interface SyncErrorDetail {
   };
 }
 
-/** The outcome recorded for a single file during a sync, shown in the status dialog's history. */
+/** The activity status shown in the status dialog and its filters. */
 export type SyncFileOp =
   | 'uploaded' | 'downloaded' | 'deleted' | 'merged' | 'conflicted'
   | 'local-wins' | 'remote-wins' | 'error';
 
-/** Optional checksum/size detail captured for a sync-history entry (for the sync log). */
+/** Optional details for a sync-history entry. */
 export interface SyncHistoryDetail {
+  folderAction?: 'created' | 'deleted' | 'moved';
+  /** Previous path of a moved folder. */
+  movedFrom?: string;
   /** Local content checksum (sha256) when known. */
   localHash?: string;
   /** Remote identifier (content hash / etag / size) when known. */
@@ -381,7 +384,7 @@ export interface SyncHistoryDetail {
   remoteSize?: number;
 }
 
-/** One per-file sync-history entry, persisted across restarts and pruned to a rolling window. */
+/** One sync-history entry, persisted across restarts and pruned to a rolling window. */
 export interface SyncHistoryEntry extends SyncHistoryDetail {
   path: string;
   op: SyncFileOp;

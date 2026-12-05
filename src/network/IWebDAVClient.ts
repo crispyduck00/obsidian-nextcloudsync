@@ -83,8 +83,8 @@ export interface IWebDAVClient {
    * {@link deleteCollection}. An unreadable body resolves to false.
    */
   isRemoteDirEmpty(path: string): Promise<boolean>;
-  /** Creates a directory and any missing ancestors via MKCOL; an existing collection is fine. */
-  createDirectory(path: string): Promise<void>;
+  /** Creates a directory and missing ancestors. Returns 'created' only when this call created the requested collection. */
+  createDirectory(path: string): Promise<'created' | void>;
   /** Restrict automatic MKCOLs to children of an established vault root. */
   requireExistingVaultRoot?(required: boolean): void;
   /** Filesystem writes must never provision the path of a previously tracked collection. */

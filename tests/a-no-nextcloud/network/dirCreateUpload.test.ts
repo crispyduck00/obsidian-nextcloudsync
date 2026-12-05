@@ -321,6 +321,22 @@ describe.each([
   ['NextcloudClient', nextcloud],
   ['StandardWebDAVClient', standard],
 ])('%s — createDirectory reports, createVaultRoot decides (MSF-9)', (_name, makeClient) => {
+  it('reports the requested creation once when callers share the MKCOL', async () => {
+    mockRequestUrl.mockImplementation((req: FakeRequest) => res(req.method === 'MKCOL' ? 201 : 200));
+    const client = makeClient();
+
+    const results = await Promise.all([client.createDirectory('F'), client.createDirectory('F')]);
+    expect(results.filter(result => result === 'created')).toHaveLength(1);
+    expect(countOf('MKCOL', 'Vault/F')).toBe(1);
+    await expect(client.createDirectory('F')).resolves.toBeUndefined();
+  });
+
+  it('does not report the requested creation when only an ancestor was created', async () => {
+    mockRequestUrl.mockImplementation((req: FakeRequest) => res(pathOf(req.url) === 'Vault' ? 201 : 405));
+    await expect(makeClient().createDirectory('F')).resolves.toBeUndefined();
+    expect(mkcolPaths()).toEqual(['Vault', 'Vault/F']);
+  });
+
   it('[SPEC:MSF-9]: createDirectory fails when the collection could not be created', async () => {
     // A MKCOL failure must be reported, not swallowed: watch mode marks the folder tracked as soon as this
     // returns, so a silent failure would track a folder the server lacks (issue #46).

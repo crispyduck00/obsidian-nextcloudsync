@@ -53,6 +53,7 @@ interface FolderMovePorts {
   canWrite(client: IWebDAVClient, source: string, destination: string): Promise<void>;
   prepareTracking(source: string, destination: string): Promise<{ commit(): void; cleanOldCaches(): void }>;
   isCancelled(): boolean;
+  onMoved?(source: string, destination: string): void;
 }
 
 /** Keeps both trees out of ordinary reconciliation until the original collection is located. */
@@ -255,6 +256,7 @@ export class PendingFolderMoves {
     this.deps.state.setPendingFolderMoves(updated);
     await this.deps.state.save();
     tracking.cleanOldCaches();
+    this.deps.onMoved?.(source, arrived);
   }
 
   private trackingOccupied(path: string): boolean {

@@ -5,6 +5,7 @@ import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { StateDB } from '../../../src/data/StateDB';
 import { MergeBaseStore } from '../../../src/data/MergeBaseStore';
 import { CleanSideStore } from '../../../src/data/CleanSideStore';
+import { SyncHistoryStore } from '../../../src/data/SyncHistoryStore';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import type { CreationTimeSupport } from '../../../src/data/creationTimeProbe';
 import { IWebDAVClient } from '../../../src/network/IWebDAVClient';
@@ -27,6 +28,7 @@ export interface Device {
   stateDB: StateDB;
   baseStore: MergeBaseStore;
   cleanSideStore: CleanSideStore;
+  historyStore?: SyncHistoryStore;
   client: NextcloudClient;
   settings: DavSyncSettings;
   sync(): Promise<void>;
@@ -34,7 +36,10 @@ export interface Device {
 
 export function makeDevice(
   env: LiveEnv, remoteBase: string, deviceId: string,
-  { onTeamMountDiscovered, ...over }: Partial<DavSyncSettings> & { onTeamMountDiscovered?: () => void } = {},
+  { onTeamMountDiscovered, recordActivity, ...over }: Partial<DavSyncSettings> & {
+    onTeamMountDiscovered?: () => void;
+    recordActivity?: boolean;
+  } = {},
   vault: FakeVault = new FakeVault(), creationTimeSupport: CreationTimeSupport = 'settable',
   readAppPassword: AppPasswordReader = () => env.appPassword,
 ): Device {
@@ -52,6 +57,7 @@ export function makeDevice(
   const baseStore = new MergeBaseStore(vault.adapter, PLUGIN_DIR, deviceId);
   // Clean-side snapshot store wired as in production, so b1 exercises force-resolution recovery across devices.
   const cleanSideStore = new CleanSideStore(vault.adapter, PLUGIN_DIR, deviceId);
+  const historyStore = recordActivity ? new SyncHistoryStore(vault.adapter, PLUGIN_DIR) : undefined;
   const client = new NextcloudClient(settings, readAppPassword, remoteBase);
   const webdavFactory = {
     async createClient(): Promise<{ client: IWebDAVClient; features: NextcloudFeatures }> {
@@ -66,6 +72,7 @@ export function makeDevice(
     stateDB,
     baseStore,
     cleanSideStore,
+    historyStore,
     statusBar: noopStatusBar,
     webdavFactory,
     onTeamMountDiscovered,
@@ -74,16 +81,17 @@ export function makeDevice(
     configDir: CONFIG_DIR,
     isLocalVaultAvailable: () => localAdapter.isFolder(PLUGIN_DIR),
   } as never);
-  return { engine, vault, localAdapter, stateDB, baseStore, cleanSideStore, client, settings, sync: () => engine.syncManual({ manual: true }) };
+  return { engine, vault, localAdapter, stateDB, baseStore, cleanSideStore, historyStore, client, settings, sync: () => engine.syncManual({ manual: true }) };
 }
 
 // Models an app restart: a fresh engine over the same vault with every store re-read from disk.
 export async function restartDevice(
   env: LiveEnv, remoteBase: string, d: Device, over: Partial<DavSyncSettings> = {},
 ): Promise<Device> {
-  const next = makeDevice(env, remoteBase, d.settings.deviceId, over, d.vault);
+  const next = makeDevice(env, remoteBase, d.settings.deviceId, { ...over, recordActivity: !!d.historyStore }, d.vault);
   await next.stateDB.load();
   await next.baseStore.load();
   await next.cleanSideStore.load();
+  await next.historyStore?.load();
   return next;
 }

@@ -94,8 +94,11 @@ export async function ensureRemoteDir(
   ctx: DirectoryRequestContext,
   remoteFilePath: string,
   createdCache: RemoteDirCache,
-): Promise<void> {
-  for (const dir of ancestorsOf(remoteFilePath)) {
+): Promise<'created' | undefined> {
+  const directories = ancestorsOf(remoteFilePath);
+  const target = directories.at(-1);
+  let created: 'created' | undefined;
+  for (const dir of directories) {
     if (ctx.existingRoot && !dir.startsWith(`${ctx.existingRoot}/`)) continue;
     if (ctx.mayCreateDirectory && !ctx.mayCreateDirectory(dir)) continue;
     await createdCache.ensure(dir, async (path) => {
@@ -108,13 +111,17 @@ export async function ensureRemoteDir(
           headers: { Authorization: ctx.authHeader, ...NO_CACHE_HEADERS },
           throw: false,
         }, ctx.timeoutMs ?? 0);
-        if (res.status === 201) createdHeaders = res.headers;
+        if (res.status === 201) {
+          createdHeaders = res.headers;
+          if (path === target) created = 'created';
+        }
         return res.status;
       } finally {
         finish?.(createdHeaders);
       }
     });
   }
+  return created;
 }
 
 // Prepares a retry of a write whose parent the server says is missing (PUT/MOVE 404/409): forgets cached ancestors (another device may

@@ -96,11 +96,11 @@ export class DirectoryReconciler {
       if (this.deps.isRenameHeld?.(p)) continue;
       if (ancestorMatching(p, parent => tracked.has(parent) && !remoteDirs.has(parent))) continue;
       try {
-        await client.createDirectory(p);
+        const creation = await client.createDirectory(p);
         const current = await client.statFolderMovePath?.(p);
         if (this.deps.isRenameHeld?.(p)) continue;
         this.deps.stateDB.setDir({ path: p, remoteFileId: current?.directoryId ?? remoteDirs.get(p)?.fileId ?? null });
-        this.deps.journal.recordHistory(p, 'uploaded');
+        if (creation === 'created') this.deps.journal.recordHistory(p, 'uploaded', undefined, { folderAction: 'created' });
       } catch (err) {
         summary.errorCount++;
         summary.errors.push({ path: p, message: `dir create (remote) failed: ${(err as Error).message}` });
@@ -115,7 +115,7 @@ export class DirectoryReconciler {
         await this.deps.app.vault.adapter.mkdir(normalizePath(p));
         if (this.deps.isRenameHeld?.(p)) continue;
         this.deps.stateDB.setDir({ path: p, remoteFileId: remoteDirs.get(p)?.fileId ?? null });
-        this.deps.journal.recordHistory(p, 'downloaded');
+        this.deps.journal.recordHistory(p, 'downloaded', undefined, { folderAction: 'created' });
       } catch (err) {
         summary.errorCount++;
         summary.errors.push({ path: p, message: `dir create (local) failed: ${(err as Error).message}` });
@@ -145,7 +145,7 @@ export class DirectoryReconciler {
           continue;
         }
         this.forgetSubtree(p);
-        this.deps.journal.recordHistory(p, 'deleted');
+        this.deps.journal.recordHistory(p, 'deleted', undefined, { folderAction: 'deleted' });
       } catch (err) {
         summary.errorCount++;
         summary.errors.push({ path: p, message: `dir delete (local) failed: ${(err as Error).message}` });

@@ -215,7 +215,7 @@ describeLive('Ordinary moves across real Team Folder mounts', getEnv => {
       await writer.uploadFile(`${from}/note.md`, textBuf('preserve the committed move'));
       const folderId = (await writer.statFolderMovePath(from))?.directoryId;
       const fileId = (await writer.statFile(`${from}/note.md`))?.fileId;
-      const device = makeDevice(env, vaultRoot!, `${leaf}-lost-response`);
+      const device = makeDevice(env, vaultRoot!, `${leaf}-lost-response`, { recordActivity: true });
       await device.sync();
       await moveLocally(device, from, to);
       const move = device.client.moveTrackedFolder.bind(device.client);
@@ -227,12 +227,17 @@ describeLive('Ordinary moves across real Team Folder mounts', getEnv => {
       expect(await writer.statFolderMovePath(from)).toBeNull();
       expect((await writer.statFolderMovePath(to))?.directoryId).toBe(folderId);
       expect(device.stateDB.getPendingFolderMoves()).toHaveLength(1);
+      expect(device.engine.getStatusReport().history.filter(e => e.folderAction === 'moved')).toEqual([]);
       const restarted = await restartDevice(env, vaultRoot!, device);
       const replay = jest.spyOn(restarted.client, 'moveTrackedFolder');
       await restarted.sync();
       expect(replay).not.toHaveBeenCalled();
       expect(restarted.engine.getStatusReport().pendingFolderMoves).toEqual([]);
       expect((await writer.statFile(`${to}/note.md`))?.fileId).toBe(fileId);
+      await restarted.sync();
+      expect(restarted.engine.getStatusReport().history.filter(e => e.folderAction === 'moved')).toEqual([
+        expect.objectContaining({ movedFrom: from, path: to }),
+      ]);
       expect(restarted.vault.readLocal(`${to}/note.md`)).toBe('preserve the committed move');
     } finally {
       await writer.deleteFile(from, '');

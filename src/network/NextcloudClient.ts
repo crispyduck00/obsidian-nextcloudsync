@@ -422,18 +422,18 @@ export class NextcloudClient implements IWebDAVClient {
 
   // Fails if any level could not be created: watch mode tracks the folder right after this returns, and a tracked folder
   // the server lacks drives delete propagation (issue #46).
-  async createDirectory(path: string): Promise<void> {
+  async createDirectory(path: string): Promise<'created' | undefined> {
     const tracked = this.knownDirectories?.getDir(path);
     if (tracked) {
       const current = await this.inspectDirectory(path);
       if (!current || (tracked.remoteFileId && current.fileId !== tracked.remoteFileId)) {
         throw new Error(`Folder ${path} is missing, inaccessible or a different collection on Nextcloud.`);
       }
-      return;
+      return undefined;
     }
     // ensureRemoteDir MKCOLs every segment of the path it is given EXCEPT the last (it assumes a
     // trailing file name), so append a dummy segment to have `path` itself (and its ancestors) created.
-    await ensureRemoteDir(
+    return ensureRemoteDir(
       this.directoryContext,
       toRemotePath(this.remoteBase, `${path}/_`),
       this.createdDirs,

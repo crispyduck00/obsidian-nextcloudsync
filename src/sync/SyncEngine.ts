@@ -274,6 +274,9 @@ export class SyncEngine {
         } };
       },
       isCancelled: () => this.cancelled,
+      onMoved: (source, destination) => {
+        this.journal.recordHistory(destination, 'uploaded', undefined, { folderAction: 'moved', movedFrom: source });
+      },
     });
     this.localScanner = new LocalScanner({
       localAdapter: opts.localAdapter,

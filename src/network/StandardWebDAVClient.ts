@@ -178,8 +178,8 @@ export class StandardWebDAVClient implements IWebDAVClient {
   }
 
   // A level that could not be created fails the call (see NextcloudClient.createDirectory).
-  async createDirectory(path: string): Promise<void> {
-    await ensureRemoteDir(
+  async createDirectory(path: string): Promise<'created' | undefined> {
+    return ensureRemoteDir(
       { baseUrl: this.baseUrl, authHeader: this.authHeader, timeoutMs: this.timeoutMs },
       toRemotePath(this.remoteBase, `${path}/_`),
       this.createdDirs,
