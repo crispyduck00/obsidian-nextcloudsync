@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { MAX_HASH_SIZE } from '../../../src/util/limits';
 import type { DataAdapter } from 'obsidian';
 import { StateDB } from '../../../src/data/StateDB';
 import type { IWebDAVClient } from '../../../src/network/IWebDAVClient';
@@ -5,12 +7,13 @@ import { PendingFileRenames } from '../../../src/sync/PendingFileRenames';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { ConflictError, NetworkError, DEFAULT_SETTINGS, type FileState, type RemoteFileInfo } from '../../../src/types';
 
+const baseHash = createHash('sha256').update('base').digest('hex');
 const original: FileState = {
-  path: 'Old.md', localHash: 'hash', remoteId: 'hash', idType: 'sha256', size: 4, mtime: 1,
+  path: 'Old.md', localHash: baseHash, remoteId: baseHash, idType: 'sha256', size: 4, mtime: 1,
   remoteFileId: 'original-id', remoteEtag: 'original-rev', isConflicted: false,
 };
 const remoteOriginal: RemoteFileInfo = {
-  path: original.path, fileId: original.remoteFileId, checksum: 'hash', etag: 'original-rev', size: 4,
+  path: original.path, fileId: original.remoteFileId, checksum: baseHash, etag: 'original-rev', size: 4,
   lastModified: 1, permissions: 'GDNVW',
 };
 
@@ -41,7 +44,7 @@ async function build() {
   const move = jest.fn(serverMove);
   const client = {
     statFile: jest.fn(async (p: string) => remote.get(p) ?? null),
-    downloadFile: jest.fn(async () => new TextEncoder().encode('peer').buffer),
+    downloadFile: jest.fn(async () => new TextEncoder().encode('base').buffer),
   } as unknown as IWebDAVClient;
   const queueFor = (state: StateDB) => new PendingFileRenames({
     state,
@@ -80,6 +83,7 @@ describe('persistent file renames', () => {
     expect(queue.holds('New.md')).toBe(true);
     await expect(queue.retry(h.client)).resolves.toBe(true);
     expect(h.move).toHaveBeenLastCalledWith('Old.md', 'New.md', 'original-rev');
+    expect(h.client.downloadFile).not.toHaveBeenCalled();
     expect(db.getFile('New.md')?.remoteFileId).toBe(original.remoteFileId);
     expect(db.getFile('Old.md')).toBeUndefined();
     expect((await h.restart()).queue.list()).toEqual([]);
@@ -96,6 +100,49 @@ describe('persistent file renames', () => {
     await expect(h.queue.retry(h.client)).resolves.toBe(true);
   });
 
+  it.each([
+    ['ETag only', null, 'peer', false],
+    ['stale checksum', baseHash, 'peer', false],
+    ['truncated read', null, 'ba', false],
+    ['unchanged bytes', null, 'base', true],
+  ] as const)('checks the body of a persisted inferred rename with the same ETag (%s)', async (_label, checksum, body, moved) => {
+    const h = await build();
+    if (!checksum) h.db.setFile({ ...original, idType: 'etag', remoteId: remoteOriginal.etag! });
+    h.remote.set('Old.md', { ...remoteOriginal, checksum });
+    h.queue.capture('Old.md', 'New.md', 'inferred');
+    await h.db.save();
+    const { queue } = await h.restart();
+    jest.mocked(h.client.downloadFile).mockResolvedValueOnce(new TextEncoder().encode(body).buffer);
+
+    await expect(queue.retry(h.client)).resolves.toBe(moved);
+    expect(h.client.downloadFile).toHaveBeenCalledTimes(1);
+    expect(h.move).toHaveBeenCalledTimes(moved ? 1 : 0);
+    expect(h.remote.get(moved ? 'New.md' : 'Old.md')?.fileId).toBe(original.remoteFileId);
+    expect(queue.list()).toEqual(moved ? [] : [expect.objectContaining({ issue: 'conflict' })]);
+  });
+
+  it('keeps an oversized inferred source in place without reading its body', async () => {
+    const h = await build();
+    const size = MAX_HASH_SIZE + 1;
+    h.db.setFile({ ...original, size });
+    h.remote.set('Old.md', { ...remoteOriginal, size });
+    h.queue.capture('Old.md', 'New.md', 'inferred');
+    await expect(h.queue.retry(h.client)).resolves.toBe(false);
+    expect(h.client.downloadFile).not.toHaveBeenCalled();
+    expect(h.move).not.toHaveBeenCalled();
+  });
+
+  it('keeps the inferred move pending if verification fails and retries with fresh evidence', async () => {
+    const h = await build();
+    h.queue.capture('Old.md', 'New.md', 'inferred');
+    jest.mocked(h.client.downloadFile).mockRejectedValueOnce(new NetworkError(423, '', 'GET'));
+    await expect(h.queue.retry(h.client)).resolves.toBe(false);
+    expect(h.queue.list()[0].issue).toBe('locked');
+    expect(h.move).not.toHaveBeenCalled();
+    await expect(h.queue.retry(h.client)).resolves.toBe(true);
+    expect(h.move).toHaveBeenCalledTimes(1);
+  });
+
   it('holds an inferred rename if a peer edits the source after the lock or after app restart', async () => {
     const h = await build();
     h.queue.capture('Old.md', 'New.md', 'inferred');
@@ -103,6 +150,7 @@ describe('persistent file renames', () => {
     await h.queue.retry(h.client);
     expect(h.queue.list()[0].issue).toBe('locked');
 
+    jest.mocked(h.client.downloadFile).mockResolvedValueOnce(new TextEncoder().encode('peer').buffer);
     h.remote.set('Old.md', { ...remoteOriginal, checksum: 'peer-edit', etag: 'peer-revision' });
     const { queue } = await h.restart();
     await expect(queue.retry(h.client)).resolves.toBe(false);
@@ -114,6 +162,7 @@ describe('persistent file renames', () => {
   it('checks the actual revision before moving an inferred legacy source after a restore', async () => {
     const h = await build();
     h.db.setFile({ ...original, remoteEtag: undefined });
+    jest.mocked(h.client.downloadFile).mockResolvedValueOnce(new TextEncoder().encode('peer').buffer);
     h.queue.capture('Old.md', 'New.md', 'inferred');
     await expect(h.queue.retry(h.client)).resolves.toBe(false);
     expect(h.client.downloadFile).toHaveBeenCalledWith('Old.md', remoteOriginal.etag);

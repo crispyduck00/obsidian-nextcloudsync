@@ -7,7 +7,7 @@ import { AsyncMutex } from '../util/AsyncMutex';
 import { sha256 } from '../util/hash';
 import { MAX_HASH_SIZE } from '../util/limits';
 import { parentDir } from './policy';
-import { remoteIdOf, withTrustedChecksum } from './remoteIdentity';
+import { remoteIdOf } from './remoteIdentity';
 
 const issueMessages: Record<FileRenameIssue, string> = {
   locked: 'Nextcloud has locked the file. The rename will be retried.',
@@ -213,9 +213,7 @@ export class PendingFileRenames {
 
   private async hasTrackedContent(client: IWebDAVClient, original: RemoteFileInfo, base: FileState): Promise<boolean> {
     if (base.isConflicted || original.size !== base.size || base.size > MAX_HASH_SIZE) return false;
-    const { checksum } = withTrustedChecksum(original, base, true);
-    if (checksum) return checksum === base.localHash;
-    if (base.idType === 'etag' && original.etag === base.remoteId) return true;
+    // An inferred rename needs the body: a peer edit can retain both the ETag and a stale checksum.
     const bytes = await client.downloadFile(original.path, original.etag ?? undefined);
     return bytes.byteLength === base.size && await sha256(bytes) === base.localHash;
   }
