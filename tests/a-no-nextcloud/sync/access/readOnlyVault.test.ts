@@ -169,10 +169,11 @@ describe('Obsidian access guards', () => {
   });
 
   it.each([
-    { disk: 'Last saved', outcome: 'preview', kept: 'Open draft', saved: 'Open draft' },
-    { disk: 'Concurrent local edit', outcome: 'source', kept: 'Concurrent local edit', saved: 'Last saved' },
-  ])('handles a rights change with $disk on disk', async ({ disk, outcome, kept, saved }) => {
-    const { app, vault, file } = host();
+    { scenario: 'a clean disk baseline', disk: 'Last saved', outcome: 'preview', kept: 'Open draft', saved: 'Open draft' },
+    { scenario: 'a concurrent local edit', disk: 'Concurrent local edit', outcome: 'source', kept: 'Concurrent local edit', saved: 'Last saved' },
+    { scenario: 'a leaf switching to a writable note', disk: 'Last saved', outcome: 'source', kept: 'Open draft', saved: 'Open draft', switched: true },
+  ])('handles a rights change with $scenario', async ({ disk, outcome, kept, saved, switched }) => {
+    const { app, vault, file, sibling } = host();
     let onDisk = disk;
     vault.process.mockImplementation(async (_file, edit) => { onDisk = edit(onDisk); return onDisk; });
     let mode = 'source';
@@ -186,11 +187,15 @@ describe('Obsidian access guards', () => {
         const previous = this.lastSavedData;
         this.lastSavedData = 'Open draft';
         await this.writeData(file, 'Open draft', previous);
+        if (switched) {
+          leaf.view = {};
+          stored.state.file = sibling.path;
+        }
       },
       async writeData(note: TFile, value: string, _previous: string) { await vault.modify(note, value); },
     });
     const leaf = {
-      view, getViewState: () => stored,
+      view: view as object, getViewState: () => stored,
       async setViewState(state: typeof stored) { mode = state.state.mode; },
     };
     Object.assign(app.workspace, { getLeavesOfType: (type: string) => type === 'markdown' ? [leaf] : [] });

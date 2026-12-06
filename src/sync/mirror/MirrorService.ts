@@ -233,6 +233,10 @@ export class MirrorService {
           }
           const existing = this.deps.stateDB.getFile(remote.path);
           const localHash = remote.checksum ?? existing?.localHash ?? remoteId;
+          if (this.deps.isReadOnly?.(remote.path)) {
+            const currentHash = await this.deps.localAdapter.readBinary(remote.path).then(sha256).catch(() => undefined);
+            if (currentHash !== localHash) continue;
+          }
           this.deps.stateDB.setFile(await withLocalSignature(this.deps.localAdapter, {
             path: remote.path, localHash, remoteId, idType,
             size: remote.size, mtime: remote.lastModified || (existing?.mtime ?? 0),

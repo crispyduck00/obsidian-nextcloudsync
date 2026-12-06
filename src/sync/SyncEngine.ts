@@ -769,7 +769,10 @@ export class SyncEngine {
     this.resolvingPermissions = true;
     try {
       const { client } = await this.ensureClient();
-      const current = () => !this.cancelled && client === this.client && scope === this.fileRenameScope();
+      const readPassword = this.opts.readAppPassword;
+      const password = this.connectedPassword;
+      const current = () => !this.cancelled && client === this.client && scope === this.fileRenameScope()
+        && (!readPassword || readPassword() === password);
       if (!current()) throw new Error('The active sync session changed. Open Sync status again.');
       return await operation(client, current);
     } finally { this.resolvingPermissions = false; }
