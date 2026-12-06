@@ -1,6 +1,15 @@
 import { NextcloudFeatures, RemoteFileInfo, RemoteDirInfo, SyncChanges, FileVersion, VaultRootOutcome } from '../types';
+import type { AccessNode, AccessObserver } from '../sync/access/PathAccess';
+
+export interface UploadOptions {
+  precomputedSha256?: string;
+  ifMatchEtag?: string | null;
+  ctime?: number;
+}
 
 export interface IWebDAVClient {
+  observeAccess?(observer: AccessObserver): void;
+  probeAccess?(path: string): Promise<AccessNode | null>;
   connect(): Promise<NextcloudFeatures>;
   /**
    * The COMPLETE listing beneath `path` (the vault root when `path` is '') (docs/spec.md §5.2).
@@ -16,7 +25,7 @@ export interface IWebDAVClient {
    * @throws NetworkError on any other non-207 (an ambiguous failure must not read as "absent").
    * @throws RemoteListingUnreadableError when a 207 body cannot be parsed.
    */
-  statFile(remotePath: string): Promise<RemoteFileInfo | null>;
+  statFile(remotePath: string, includePermissions?: boolean): Promise<RemoteFileInfo | null>;
   /**
    * ETag of the sync-root collection, or null when unavailable or not meaningful for change detection
    * (standard WebDAV always returns null). Never throws: any failure, including an unreadable body, yields null.
@@ -46,7 +55,7 @@ export interface IWebDAVClient {
   /** Changes since `syncToken`. @throws RemoteListingUnreadableError when a 207 body cannot be parsed (never an empty change set). */
   getChanges(syncToken: string): Promise<SyncChanges>;
   /** Downloads a remote file and returns its bytes (returned, not stored in a field, so concurrent downloads cannot race). */
-  downloadFile(remotePath: string): Promise<ArrayBuffer>;
+  downloadFile(remotePath: string, ifMatchEtag?: string): Promise<ArrayBuffer>;
   /**
    * Uploads via a single PUT.
    * @param mtime ms epoch; sent as X-OC-MTime so Nextcloud preserves the timestamp.
@@ -55,7 +64,7 @@ export interface IWebDAVClient {
    */
   uploadFile(
     remotePath: string, data: ArrayBuffer, mtime?: number,
-    opts?: { precomputedSha256?: string; ifMatchEtag?: string | null; ctime?: number },
+    opts?: UploadOptions,
   ): Promise<void>;
   moveFile(oldPath: string, newPath: string): Promise<void>;
   deleteFile(path: string, expectedRemoteId: string): Promise<void>;
@@ -77,7 +86,7 @@ export interface IWebDAVClient {
   /** Retrieves the content of the given version. */
   getVersionContent(version: FileVersion, fileId: string): Promise<ArrayBuffer>;
   /** Restores the given version as the current file (MOVE restore). */
-  restoreVersion(version: FileVersion, fileId: string): Promise<void>;
+  restoreVersion(version: FileVersion, fileId: string, target?: { path: string; etag: string }): Promise<void>;
 
   /**
    * Uploads in chunks; the file appears atomically at the final path.
@@ -85,7 +94,7 @@ export interface IWebDAVClient {
    */
   uploadChunked(
     remotePath: string, data: ArrayBuffer, chunkSizeBytes: number,
-    opts?: { precomputedSha256?: string; ifMatchEtag?: string | null; mtime?: number; ctime?: number },
+    opts?: UploadOptions & { mtime?: number },
   ): Promise<void>;
 
   /**

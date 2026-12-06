@@ -1,12 +1,20 @@
 import { DataAdapter } from 'obsidian';
 import { DirState, FileState, SyncState } from '../types';
 import { AsyncMutex } from '../util/AsyncMutex';
+import type { AccessSnapshot } from '../sync/access/PathAccess';
 
 const STATEDB_TMP_SUFFIX = '.tmp';
 const SAVE_DEBOUNCE_MS = 2000;
 
 export class StateDB {
   private state: SyncState;
+
+  getPathAccess(scope: string): AccessSnapshot | undefined { return this.state.pathAccess?.[scope]; }
+
+  setPathAccess(snapshot: AccessSnapshot): void {
+    (this.state.pathAccess ??= {})[snapshot.scope] = snapshot;
+    this.requestSave();
+  }
   private readonly statePath: string;
   private readonly tmpPath: string;
   // Serializes the persist critical section: the non-atomic exists -> remove -> rename sequence must not interleave across callers.
@@ -205,7 +213,7 @@ export class StateDB {
       window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    this.state = { deviceId: this.state.deviceId, lastSyncTime: 0, syncToken: null, files: {} };
+    this.state = { deviceId: this.state.deviceId, pathAccess: this.state.pathAccess, lastSyncTime: 0, syncToken: null, files: {} };
     this.fileIdIndex.clear();
     await this.save();
   }

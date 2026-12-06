@@ -1,12 +1,15 @@
 // Pure filter logic for the Sync Status dialog, kept apart from the view so it is testable without a DOM.
 
 import { SyncErrorDetail, SyncFileOp, SyncHistoryEntry, SyncSessionSummary } from '../types';
+import type { AccessIssue } from '../sync/access/PathAccess';
 
 export interface SyncStatusReport {
   summary: SyncSessionSummary | null;
   conflictedFiles: string[];
   retryFiles: string[];
   history: SyncHistoryEntry[];
+  permissionIssues?: readonly AccessIssue[];
+  unavailablePaths?: readonly string[];
 }
 
 export const ALL_FILTER_OPS: SyncFileOp[] = [

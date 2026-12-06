@@ -1,3 +1,5 @@
+import type { AccessSnapshot } from './sync/access/PathAccess';
+
 /** Opt-in categories for config-folder sync; only consulted when `syncConfigFolder` is on (docs/spec.md §7). */
 export interface ConfigSyncCategories {
   /** bookmarks.json. */
@@ -193,6 +195,7 @@ export interface SyncState {
   files: Record<string, FileState>;
   /** Absent in older state files; treated as {}. */
   directories?: Record<string, DirState>;
+  pathAccess?: Record<string, AccessSnapshot>;
   /**
    * Vault root ETag at the end of the last real full scan; a match lets the remote listing be rebuilt
    * from state instead of a Depth:infinity PROPFIND. Absent = next sync does a real scan (docs/spec.md §8a.5).
@@ -221,6 +224,7 @@ export interface NextcloudFeatures {
 }
 
 export interface RemoteFileInfo {
+  permissions?: string;
   path: string;
   fileId: string | null;
   checksum: string | null;

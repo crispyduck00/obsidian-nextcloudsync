@@ -1,0 +1,93 @@
+import { App, TFile, TFolder } from 'obsidian';
+import { PathAccess } from '../../../../src/sync/access/PathAccess';
+import { ReadOnlyVault } from '../../../../src/ui/ReadOnlyVault';
+
+function host() {
+  const FakeFile = TFile as unknown as new (path: string) => TFile;
+  const FakeFolder = TFolder as unknown as new (path: string) => TFolder;
+  const file = new FakeFile('Team/Read.md');
+  const sibling = new FakeFile('Team/Edit.md');
+  const folder = new FakeFolder('Team');
+  const parent = new FakeFolder('Parent');
+  const vault = {
+    rename: jest.fn(async (_item: TFile | TFolder, _to: string) => {}),
+    modify: jest.fn(async (_file: TFile, _data: string) => {}),
+    process: jest.fn(async (_file: TFile, fn: (previous: string) => string) => fn('current')),
+    create: jest.fn(async (_path: string, _data: string) => sibling),
+    copy: jest.fn(async (_file: TFile, _path: string) => sibling),
+  };
+  const manager = {
+    renameFile: jest.fn(async (_file: TFile) => {}),
+    trashFile: jest.fn(async (_file: TFile) => {}),
+    processFrontMatter: jest.fn(async (_file: TFile, _fn: (frontmatter: unknown) => void) => {}),
+  };
+  const app = {
+    vault, fileManager: manager, metadataCache: { resolvedLinks: {} },
+    workspace: { on: jest.fn(), offref: jest.fn(), getLeavesOfType: () => [] },
+  };
+  return { app, vault, manager, file, sibling, folder, parent };
+}
+
+describe('Obsidian access guards', () => {
+  let originalRequest: typeof window.requestAnimationFrame;
+  let originalCancel: typeof window.cancelAnimationFrame;
+  beforeEach(() => {
+    originalRequest = window.requestAnimationFrame;
+    originalCancel = window.cancelAnimationFrame;
+    window.requestAnimationFrame = jest.fn(() => 1);
+    window.cancelAnimationFrame = jest.fn();
+  });
+  afterEach(() => {
+    window.requestAnimationFrame = originalRequest;
+    window.cancelAnimationFrame = originalCancel;
+  });
+
+  it('refuses writes and mutations before Obsidian changes protected files, and cleans up on unload', async () => {
+    const { app, vault, manager, file, sibling, folder, parent } = host();
+    const access = new PathAccess('vault');
+    access.observe([
+      { path: folder.path, fileId: 'mount', directory: true, mountRoot: true, permissions: 'RGMDNVCK' },
+      { path: file.path, fileId: 'read', directory: false, permissions: 'G' },
+      { path: sibling.path, fileId: 'edit', directory: false, permissions: 'GWVND' },
+      { path: 'Parent/Nested share', fileId: 'nested', directory: true, mountRoot: true, permissions: 'GCK' },
+      { path: 'Review', fileId: 'review', directory: true, permissions: 'G' },
+    ]);
+    const { rename, modify, process, create, copy } = vault;
+    const { trashFile, renameFile, processFrontMatter } = manager;
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    try {
+      await expect(vault.modify(file, 'overwritten')).rejects.toMatchObject({ issue: { reason: 'read-only' } });
+      await expect(vault.process(file, () => 'overwritten')).rejects.toMatchObject({ issue: { reason: 'read-only' } });
+      await expect(manager.processFrontMatter(file, () => undefined)).rejects.toThrow();
+      await expect(manager.trashFile(file)).rejects.toThrow();
+      await expect((manager.renameFile as App['fileManager']['renameFile'])(file, 'Team/Other.md')).rejects.toThrow();
+      await expect(vault.rename(folder, 'Elsewhere')).rejects.toMatchObject({ issue: { reason: 'mount' } });
+      await expect(vault.rename(parent, 'Moved')).rejects.toMatchObject({ issue: { blockedBy: 'Parent/Nested share' } });
+      await expect(vault.rename(sibling, 'Review/Edit.md')).rejects.toMatchObject({ issue: { blockedBy: 'Review' } });
+      await expect(vault.copy(sibling, 'Review/Copy.md')).rejects.toThrow();
+      for (const original of [rename, modify, process, copy, trashFile, renameFile, processFrontMatter]) {
+        expect(original).not.toHaveBeenCalled();
+      }
+      await vault.modify(sibling, 'updated');
+      await vault.create('Team/New.md', 'created');
+      expect(modify).toHaveBeenCalledWith(sibling, 'updated', undefined);
+      expect(create).toHaveBeenCalledWith('Team/New.md', 'created', undefined);
+    } finally { guards.destroy(); }
+    expect(vault.modify).toBe(modify);
+    expect(manager.trashFile).toBe(trashFile);
+  });
+
+  it('refuses a rename that would rewrite a protected backlink', async () => {
+    const { app, manager, sibling, file } = host();
+    app.metadataCache.resolvedLinks = { [file.path]: { [sibling.path]: 1 } };
+    const access = new PathAccess('vault');
+    access.observe([{ path: file.path, fileId: 'read', directory: false, permissions: 'G' }]);
+    const original = manager.renameFile;
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    try {
+      await expect((manager.renameFile as App['fileManager']['renameFile'])(sibling, 'Other.md'))
+        .rejects.toMatchObject({ issue: { blockedBy: file.path } });
+      expect(original).not.toHaveBeenCalled();
+    } finally { guards.destroy(); }
+  });
+});

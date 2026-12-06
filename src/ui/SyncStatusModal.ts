@@ -1,4 +1,4 @@
-import { App, Modal, Setting } from 'obsidian';
+import { App, Modal, Notice, Setting } from 'obsidian';
 import { SyncErrorDetail, SyncFileOp, SyncHistoryEntry } from '../types';
 import {
   DIR_BREAKER_REPORT_FILENAME,
@@ -16,6 +16,13 @@ import {
   SyncStatusReport,
 } from './statusFilter';
 import { formatClock24 } from './timeFormat';
+import { AccessIssue, PathAccessError } from '../sync/access/PathAccess';
+
+export interface PermissionActions {
+  copy(path: string): void;
+  discard(issue: AccessIssue): Promise<void>;
+  retry(issue: AccessIssue): Promise<void>;
+}
 
 // Survives render() (instance field, not a DOM attribute): a mid-flight re-render (filter toggle, "Sync now" completing)
 // recreates a non-disabled Apply button whose click would re-run the same resolution concurrently (last-write-wins).
@@ -54,6 +61,7 @@ export class SyncStatusModal extends Modal {
   private readonly bulkResolveGate = new KeyedBusyGate();
   // Separate instance from the conflict gates above so the two bulk capabilities can never collide.
   private readonly dirBreakerBulkResolveGate = new KeyedBusyGate();
+  private readonly permissionsGate = new KeyedBusyGate();
 
   constructor(
     app: App,
@@ -74,6 +82,7 @@ export class SyncStatusModal extends Modal {
     // Second entry point to "Mirror from remote"; the host's runRemoteMirror() owns the whole flow (confirmation, Notice,
     // mirrorInProgress guard). When omitted, no button is rendered.
     private readonly onMirrorFromRemote?: () => Promise<void>,
+    private readonly permissionActions?: PermissionActions,
   ) {
     super(app);
   }
@@ -109,6 +118,7 @@ export class SyncStatusModal extends Modal {
     }
 
     const report = this.getReport();
+    this.renderPermissions(contentEl, report);
 
     this.addFilterRow();
 
@@ -142,6 +152,35 @@ export class SyncStatusModal extends Modal {
           ? 'No statuses selected — check a status above to show entries.'
           : 'No entries match the selected statuses.',
       });
+    }
+  }
+
+  private renderPermissions(host: HTMLElement, report: SyncStatusReport): void {
+    const issues = report.permissionIssues ?? [];
+    const unavailable = report.unavailablePaths ?? [];
+    if (issues.length === 0 && unavailable.length === 0) return;
+    host.createEl('h3', { text: 'Nextcloud access' });
+    for (const path of unavailable) {
+      new Setting(host).setName(path || '/').setDesc('Nextcloud access is unavailable. Local data was kept.');
+    }
+    for (const issue of issues) {
+      const { path, target, action } = issue;
+      const row = new Setting(host).setName(target ? path + ' → ' + target : path || '/')
+        .setDesc(new PathAccessError(issue).message);
+      const actions = this.permissionActions;
+      if (!actions) continue;
+      const run = async (operation: () => Promise<void>) => {
+        if (!this.permissionsGate.tryEnter(path)) return;
+        try { await operation(); }
+        catch (error) { new Notice((error as Error).message); }
+        finally { this.permissionsGate.leave(path); this.render(); }
+      };
+      if (action === 'update' || action === 'create-file') {
+        row.addButton(btn => btn.setButtonText('Save a copy').onClick(() => actions.copy(path)));
+        row.addButton(btn => btn.setButtonText(action === 'create-file' ? 'Trash local draft' : 'Use server copy')
+          .onClick(() => run(() => actions.discard(issue))));
+      }
+      row.addButton(btn => btn.setButtonText('Check and retry').onClick(() => run(() => actions.retry(issue))));
     }
   }
 

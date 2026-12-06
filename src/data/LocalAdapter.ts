@@ -1,6 +1,7 @@
 import type { DataWriteOptions } from 'obsidian';
 import type { CreationTimeSupport } from './creationTimeProbe';
 import { isValidCreationMs } from '../util/creationTime';
+import { sha256 } from '../util/hash';
 import { DataAdapter, FileView, Notice, TFile, Vault, Workspace, normalizePath } from 'obsidian';
 
 export interface LocalFileEntry { path: string; size: number; mtime: number; }
@@ -77,13 +78,21 @@ export function isSyncTmpPath(path: string): boolean {
 export class LocalAdapter {
   private ignoreList: Map<string, number> = new Map();
   private creationTimeSupportPromise: Promise<CreationTimeSupport> | undefined = undefined;
+  private readonly modify?: Vault['modify'];
+  private readonly modifyBinary?: Vault['modifyBinary'];
+  private readonly process?: Vault['process'];
 
   constructor(
     private readonly adapter: DataAdapter,
     private readonly vault?: Vault,
     private readonly workspace?: Workspace,
     private readonly creationTimeSupportSource?: CreationTimeSupportSource,
-  ) {}
+  ) {
+    // Sync's guarded incoming writes use Obsidian's native methods before the UI policy is installed.
+    this.modify = vault?.modify?.bind(vault);
+    this.modifyBinary = vault?.modifyBinary?.bind(vault);
+    this.process = vault?.process?.bind(vault);
+  }
 
   /** Memoized result of the platform probe (docs/spec.md §9.7). Never rejects: a failing source yields 'untrusted'. */
   creationTimeSupport(): Promise<CreationTimeSupport> {
@@ -195,7 +204,7 @@ export class LocalAdapter {
     const openFile = this.findOpenTFile(targetPath);
     if (openFile) {
       this.ignore(targetPath);
-      await this.vault!.modify(openFile, content, ...writeOptionsArgs(mtime, effCtime));
+      await this.modify!(openFile, content, ...writeOptionsArgs(mtime, effCtime));
       await this.correctTunneling(targetPath, effCtime);
       return;
     }
@@ -223,13 +232,29 @@ export class LocalAdapter {
   }
 
   // Same open-file in-place path as atomicWrite (Vault.modifyBinary); otherwise tmp-write -> remove -> rename with read-back verification.
+  /** Conditional replacement for a confirmed, existing text draft. */
+  async replaceVerifiedText(path: string, data: ArrayBuffer, hash: string, canWrite: () => boolean): Promise<void> {
+    const file = this.vault?.getFileByPath(path);
+    if (!file || !this.process) throw new Error('The local draft is no longer available.');
+    const before = await this.adapter.readBinary(path);
+    if (await sha256(before) !== hash || !canWrite()) throw new Error('The local draft changed.');
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    const previous = decoder.decode(before);
+    const incoming = decoder.decode(data);
+    await this.process(file, current => {
+      if (current !== previous || file.path !== path || !canWrite()) throw new Error('The local draft changed.');
+      this.ignore(path);
+      return incoming;
+    });
+  }
+
   async atomicWriteBinary(targetPath: string, data: ArrayBuffer, mtime?: number, ctime?: number): Promise<void> {
     targetPath = normalizePath(targetPath);
     const effCtime = await this.effectiveCtime(ctime);
     const openFile = this.findOpenTFile(targetPath);
     if (openFile) {
       this.ignore(targetPath);
-      await this.vault!.modifyBinary(openFile, data, ...writeOptionsArgs(mtime, effCtime));
+      await this.modifyBinary!(openFile, data, ...writeOptionsArgs(mtime, effCtime));
       await this.correctTunneling(targetPath, effCtime);
       return;
     }
