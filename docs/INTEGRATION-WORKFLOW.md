@@ -4,7 +4,11 @@
 
 ## Current candidate status
 
-**RC24 (`0.2.0-rc.24`) is the manual test candidate.** Recent activity shows confirmed folder creations and moves, including empty folders created by Watch. Confirmed moves show both paths. [RC24 verification and manual package](RC24-VALIDATION.md)
+**RC25 (`0.2.0-rc.25`) is the manual test candidate.** Sync now detects external replacements of tracked files up to 20 MiB when size and modification time match the saved index. The normal conflict strategy applies. [RC25 verification and manual package](RC25-VALIDATION.md)
+
+## RC24 validation history
+
+RC24 added confirmed folder creations and moves to Recent activity, including empty folders created by Watch. Confirmed moves show both paths. [RC24 verification and manual package](RC24-VALIDATION.md)
 
 ## RC23 validation history
 
