@@ -63,7 +63,7 @@ import { sha256 } from '../util/hash';
 import { FIXED, chunkThresholdMB } from '../util/fixedSyncConfig';
 import { FileLogger } from '../util/FileLogger';
 import {
-  isCellularBlocked, MAX_HASH_SIZE,
+  isCellularBlocked, isOverFileSizeLimit, MAX_HASH_SIZE,
   MAX_INFLIGHT_BYTES_DESKTOP, MAX_INFLIGHT_BYTES_MOBILE, effectiveMassDeleteLimit,
 } from '../util/limits';
 import { createLimiter, ByteSemaphore } from '../util/ConcurrencyLimiter';
@@ -406,7 +406,7 @@ export class SyncEngine {
     return isCellularBlocked(this.opts.settings.syncOnWifiOnly, Platform.isIosApp, conn?.type);
   }
 
-  async syncManual(opts: { manual?: boolean } = {}): Promise<void> {
+  async syncManual(opts: { manual?: boolean; verifyLocalContent?: boolean } = {}): Promise<void> {
     // Mobile has no status bar; NoticeStatusBar surfaces state there. The early returns below need explicit
     // notices because they exit before any toast exists.
     void this.opts.logger?.log(`sync: start (manual=${opts.manual === true})`);
@@ -423,7 +423,7 @@ export class SyncEngine {
     // Set the balking flag synchronously (before any await) so a concurrent call still balks.
     this.running = true;
     this.cancelled = false;
-    const run = this.runSyncSession(opts.manual === true);
+    const run = this.runSyncSession(opts.manual === true, opts.verifyLocalContent === true);
     this.currentRun = run;
     try {
       await run;
@@ -438,7 +438,7 @@ export class SyncEngine {
     }
   }
 
-  private async runSyncSession(manual: boolean): Promise<void> {
+  private async runSyncSession(manual: boolean, verifyLocalContent: boolean): Promise<void> {
     // Created before the try so catch/finally can reference them even if the first step fails.
     const summary = this.initSummary();
     this.journal.beginRun(summary.startedAt);
@@ -451,6 +451,7 @@ export class SyncEngine {
       await this.ensureClient();
       this.plugins.begin(manual ? 'manual' : 'automatic');
       this.invalidateRootEtagOnScopeChange();
+      if (verifyLocalContent) this.opts.stateDB.setRemoteRootEtag(null);
       this.syncProgress = { processed: 0, total: 0 };
       this.opts.statusBar.setStatus('syncing', { automatic: !manual });
 
@@ -459,7 +460,7 @@ export class SyncEngine {
       if (isFirstSync) {
         await this.initialSync(summary);
       } else {
-        await this.incrementalSync(summary);
+        await this.incrementalSync(summary, verifyLocalContent);
       }
     } catch (err) {
       console.error('[SyncEngine] Sync failed:', err);
@@ -830,7 +831,7 @@ export class SyncEngine {
     this.opts.stateDB.setSyncToken(token);
   }
 
-  private async incrementalSync(summary: SyncSessionSummary): Promise<void> {
+  private async incrementalSync(summary: SyncSessionSummary, verifyLocalContent = false): Promise<void> {
     const client = this.client!;
     let remoteFiles: RemoteFileInfo[];
     // True when remoteFiles is the COMPLETE listing (absence implies remote deletion); false on the token path's partial diff.
@@ -838,7 +839,8 @@ export class SyncEngine {
     // Non-null when the root-ETag short-circuit rebuilt the directory list from State; reuse it to skip getDirectories('') (docs/spec.md §8a.5).
     let fullScanCachedDirs: RemoteDirInfo[] | null = null;
 
-    const existingToken = this.opts.stateDB.getSyncToken();
+    // A token diff omits remotely unchanged paths, including files an external copy changed only locally.
+    const existingToken = verifyLocalContent ? null : this.opts.stateDB.getSyncToken();
     // A missing vault folder can surface from any listing call below, including the token-expired fallback, hence one guard
     // around both. Nextcloud answers the token REPORT with 415 (docs/spec.md §18), so that branch is unreachable there.
     try {
@@ -901,8 +903,11 @@ export class SyncEngine {
     await this.runFileBatch(
       [...rest, ...manifests],
       (r) => r.path,
-      (r) => r.size,
-      async (r) => { await this.processFileWithRetry(r, summary); this.tickProgress(); },
+      (r) => {
+        const localSize = verifyLocalContent ? this.opts.stateDB.getFile(r.path)?.localSize ?? 0 : 0;
+        return Math.max(r.size, Math.min(localSize, MAX_HASH_SIZE));
+      },
+      async (r) => { await this.processFileWithRetry(r, summary, verifyLocalContent); this.tickProgress(); },
       true,
     );
 
@@ -922,9 +927,9 @@ export class SyncEngine {
     }
   }
 
-  private async processFileWithRetry(remote: RemoteFileInfo, summary: SyncSessionSummary): Promise<void> {
+  private async processFileWithRetry(remote: RemoteFileInfo, summary: SyncSessionSummary, verifyLocalContent = false): Promise<void> {
     try {
-      await this.processRemoteFile(remote, summary);
+      await this.processRemoteFile(remote, summary, verifyLocalContent);
     } catch (err) {
       if (err instanceof NetworkError) {
         console.warn(`[SyncEngine] Error syncing ${remote.path}, queuing retry:`, err);
@@ -993,7 +998,7 @@ export class SyncEngine {
     await Promise.all(tasks);
   }
 
-  private async processRemoteFile(remote: RemoteFileInfo, summary: SyncSessionSummary): Promise<void> {
+  private async processRemoteFile(remote: RemoteFileInfo, summary: SyncSessionSummary, verifyLocalContent = false): Promise<void> {
     const base = this.opts.stateDB.getFile(remote.path);
     const localStat = await this.opts.localAdapter.stat(remote.path);
     const { remoteId, idType } = remoteIdOf(remote);
@@ -1003,9 +1008,10 @@ export class SyncEngine {
     let localHash = base?.localHash ?? '';
 
     if (localStat && base) {
-      // Skip reading/hashing while the post-write stat signature still matches; unlike on-disk mtime, it is valid on mobile
-      // (docs/plan.md §4).
-      if (!this.isLocallyUnchanged(base, localStat)) {
+      // An external copy can replace a file with different bytes at the same size and mtime.
+      const verify = verifyLocalContent && localStat.size <= MAX_HASH_SIZE
+        && !isOverFileSizeLimit(localStat.size, this.opts.settings.maxFileSizeMB);
+      if (verify || !this.isLocallyUnchanged(base, localStat)) {
         const buf = await this.opts.localAdapter.readBinary(remote.path);
         localHash = await sha256(buf);
         localChanged = localHash !== base.localHash;

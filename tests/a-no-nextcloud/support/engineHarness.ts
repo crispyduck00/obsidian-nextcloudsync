@@ -94,10 +94,10 @@ export async function buildEngine(
   return { engine, stateDB, baseStore };
 }
 
-export const callProcessRemote = (e: SyncEngine, r: RemoteFileInfo, s: SyncSessionSummary) =>
+export const callProcessRemote = (e: SyncEngine, r: RemoteFileInfo, s: SyncSessionSummary, verifyLocalContent?: boolean) =>
   (e as unknown as {
-    processRemoteFile: (r: RemoteFileInfo, s: SyncSessionSummary) => Promise<void>;
-  }).processRemoteFile(r, s);
+    processRemoteFile: (r: RemoteFileInfo, s: SyncSessionSummary, verifyLocalContent?: boolean) => Promise<void>;
+  }).processRemoteFile(r, s, verifyLocalContent);
 
 export const remoteOf = (path: string, body: string, over: Partial<RemoteFileInfo> = {}): RemoteFileInfo =>
   ({
