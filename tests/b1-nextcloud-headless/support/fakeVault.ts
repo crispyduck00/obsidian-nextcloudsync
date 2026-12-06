@@ -139,6 +139,11 @@ export class FakeVault {
         if (self.folderExists(p)) return mkFolder(p);
         return null;
       },
+      async createBinary(p: string, data: ArrayBuffer): Promise<TFile> {
+        if (store.has(p) || self.folderExists(p)) throw new Error('Already exists: ' + p);
+        await self.adapter.writeBinary(p, data);
+        return mkFile(p);
+      },
       async trash(file: TFile): Promise<void> { trashed.add(file.path); store.delete(file.path); },
     } as unknown as Vault;
 

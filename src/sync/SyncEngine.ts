@@ -58,6 +58,8 @@ import { RemotePushReconciler, type RemoteBatchReconcileResult, type RemotePushB
 import type { ClientPushScopeResult } from './push/PushSyncScheduler';
 import { matchesTrackedRemote } from './push/matchesTrackedRemote';
 import { MirrorService } from './mirror/MirrorService';
+import { AccessIssue, PathAccess, PathAccessError } from './access/PathAccess';
+import { protectRemoteWrites, refreshAccess } from './access/protectRemoteWrites';
 import { SyncHistoryStore } from '../data/SyncHistoryStore';
 import { IStatusBar } from '../ui/StatusBarItem';
 import { WebDAVFactory } from '../network/WebDAVFactory';
@@ -131,12 +133,14 @@ interface SyncEngineOptions {
   // Lets the host persist the server version without coupling the engine to settings persistence.
   onFeatures?: (features: NextcloudFeatures) => void;
   onTeamMountDiscovered?: () => void;
+  onPathAccessChange?: () => void;
   // Plugin ids whose code was written and that still need an Obsidian restart. Shared with the host so it
   // outlives engine re-creation; a fresh set when omitted.
   pluginsAwaitingRestart?: Set<string>;
 }
 
 export class SyncEngine {
+  readonly pathAccess: PathAccess;
   private autoSyncHandle: number | null = null;
   private lastSummary: SyncSessionSummary | null = null;
   private retryQueue: string[] = [];
@@ -211,6 +215,12 @@ export class SyncEngine {
   private readonly remoteListing: RemoteListingSource;
 
   constructor(private readonly opts: SyncEngineOptions) {
+    const scope = this.fileRenameScope();
+    this.pathAccess = new PathAccess(scope, opts.stateDB?.getPathAccess?.(scope), snapshot => {
+      if (this.cancelled || scope !== this.fileRenameScope()) return;
+      opts.stateDB.setPathAccess?.(snapshot);
+      opts.onPathAccessChange?.();
+    });
     this.localCreations = opts.localCreationGrace
       ?? new LocalCreationGrace(() => (opts.settings.newItemDelaySeconds ?? 0) * 1000);
     this.pluginsAwaitingRestart = opts.pluginsAwaitingRestart ?? new Set();
@@ -451,6 +461,8 @@ export class SyncEngine {
     });
     this.mirror = new MirrorService({
       hasPendingRenames: () => this.pendingFileRenames.list().length > 0 || this.pendingFolderMoves.list().length > 0,
+      isPermissionHeld: path => this.pathAccess.held(path),
+      isReadOnly: path => this.pathAccess.readOnly(path),
       app: opts.app,
       localAdapter: opts.localAdapter,
       stateDB: opts.stateDB,
@@ -498,13 +510,13 @@ export class SyncEngine {
   }
 
   private fileRenameScope(): string {
-    const { serverUrl, username } = this.opts.settings;
+    const { serverUrl, username } = this.opts.settings ?? {};
     let endpoint = serverUrl ?? '';
     try {
       const url = new URL(endpoint);
       endpoint = url.origin + url.pathname.replace(/\/+$/, '');
     } catch { endpoint = ''; }
-    return JSON.stringify([endpoint, username, this.opts.app.vault?.getName?.()]);
+    return JSON.stringify([endpoint, username, this.opts.app?.vault?.getName?.()]);
   }
 
   private async retryPendingFileRenames(
@@ -512,6 +524,7 @@ export class SyncEngine {
   ): Promise<boolean> {
     const eligible = (rename: PendingFileRename): boolean => (shouldRetry?.(rename) ?? true)
       && !rename.unconfirmedCreate
+      && !this.pathAccess.held(rename.source) && !this.pathAccess.held(rename.destination)
       && !this.pendingFolderMoves.holds(rename.source) && !this.pendingFolderMoves.holds(rename.destination)
       && (!rename.attemptedDestination || !this.pendingFolderMoves.holds(rename.attemptedDestination))
       && !this.isCreationDeferred(rename.destination);
@@ -521,7 +534,7 @@ export class SyncEngine {
   }
 
   private isRenameHeld(path: string): boolean {
-    return this.pendingFileRenames.holds(path) || this.pendingFolderMoves.holds(path);
+    return this.pendingFileRenames.holds(path) || this.pendingFolderMoves.holds(path) || this.pathAccess.held(path);
   }
 
   private isPathHeld(path: string): boolean {
@@ -643,7 +656,8 @@ export class SyncEngine {
     // reconnect leaves it for the next attempt.
     const rebuild = !!read && !!this.client && password !== this.connectedPassword;
     if (!this.client || !this.features || rebuild) {
-      const { client, features } = await this.opts.webdavFactory.createClient();
+      const { client: rawClient, features } = await this.opts.webdavFactory.createClient();
+      const client = features.isNextcloud && 'observeAccess' in rawClient ? protectRemoteWrites(rawClient, this.pathAccess) : rawClient;
       this.client = client;
       client.trackKnownDirectories?.(this.opts.stateDB, path => this.beginDirectoryCreation(client, path));
       if (features.isNextcloud && this.opts.onTeamMountDiscovered) {
@@ -906,6 +920,7 @@ export class SyncEngine {
       this.opts.statusBar.setStatus('syncing', { automatic: !manual });
 
       const canMoveFolder = (move: PendingFolderMove): boolean => !this.isCreationDeferred(move.destination)
+        && !this.pathAccess.held(move.source) && !this.pathAccess.held(move.destination)
         && (!move.unconfirmedCreate || move.source === move.destination);
       if (this.pendingFolderMoves.list().some(canMoveFolder)) {
         await assertTrackedParentReadable(this.client!, this.opts.stateDB, '');
@@ -946,6 +961,12 @@ export class SyncEngine {
           summary.errorCount++;
           summary.errors.push({ path: move.source, message: folderMoveStatus(move), pendingRename: true });
         }
+      }
+      for (const issue of this.pathAccess.pending()) {
+        if (!summary.errors.some(error => error.path === issue.path)) this.recordError(summary, issue.path, new PathAccessError(issue));
+      }
+      for (const path of this.pathAccess.unavailablePaths()) {
+        if (!summary.errors.some(error => error.path === path)) this.recordError(summary, path, new PathAccessError({ path, action: 'update', reason: 'unavailable' }));
       }
       this.journal.endRun();
 
@@ -1511,11 +1532,100 @@ export class SyncEngine {
       history: this.opts.historyStore?.recent() ?? [],
       pendingFileRenames: this.pendingFileRenames.list(),
       pendingFolderMoves: this.pendingFolderMoves.list(),
+      permissionIssues: this.pathAccess.pending(),
+      unavailablePaths: this.pathAccess.unavailablePaths(),
     };
   }
 
   getUnresolvedConflictCount(): Promise<number> {
     return this.resolution.getUnresolvedConflictCount();
+  }
+
+  private withPermissionResolution<T>(operation: (client: IWebDAVClient, current: () => boolean) => Promise<T>): Promise<T> {
+    const scope = this.fileRenameScope();
+    return this.activityGate.runExclusive(async () => {
+      const { client } = await this.ensureClient();
+      const current = () => !this.cancelled && client === this.client && scope === this.fileRenameScope()
+        && !this.opts.isRemoteMirrorOpen?.();
+      if (!current()) throw new Error('The active sync session changed. Open Sync status again.');
+      await this.assertLocalVaultAvailable();
+      return operation(client, current);
+    });
+  }
+
+  async retryPermissionIssue(issue: AccessIssue): Promise<void> {
+    const cleared = await this.withPermissionResolution(async (client, current) => {
+      if (this.pathAccess.issue(issue.path) !== issue) return false;
+      const sourceId = issue.action === 'create-file' || issue.action === 'create-folder' ? null : this.pathAccess.node(issue.path)?.fileId;
+      const observations = await refreshAccess(client, issue);
+      if (!current() || observations.some(node => !node?.fileId || node.permissions === undefined)
+        || this.pathAccess.denial(issue.action, issue.path, issue.target)
+        || (sourceId && observations[0]?.fileId !== sourceId)) {
+        throw new Error('Nextcloud could not confirm the rights and identity for this action. Local data was kept.');
+      }
+      this.pathAccess.clear(issue.path);
+      await this.opts.stateDB.save();
+      return true;
+    });
+    if (cleared) await this.syncManual({ manual: true, refreshRemote: true });
+  }
+
+  async copyPermissionDraft(path: string, destination: string): Promise<string> {
+    return this.withPermissionResolution(async (client, current) => {
+      if (this.opts.isBeingEdited?.(path)) throw new Error('The open editor still contains changes. Copy its text or wait for the local save.');
+      const node = await client.probeAccess?.(destination);
+      const stat = await this.opts.localAdapter.stat(path);
+      if (!stat || !node?.fileId || !node.directory || !node.permissions?.includes('C')) {
+        throw new Error('Choose a Nextcloud folder that allows creating files, and verify that the local file still exists.');
+      }
+      if (stat.size > MAX_HASH_SIZE) throw new Error('This file is too large to copy here. Use the file manager to save a copy.');
+      const data = await this.opts.localAdapter.readBinary(path);
+      if (data.byteLength !== stat.size) throw new Error('The draft changed while it was being read. Try again.');
+      const name = path.slice(path.lastIndexOf('/') + 1);
+      const dot = name.lastIndexOf('.');
+      const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+      for (let n = 1; n <= 100; n++) {
+        const target = [destination, stem + (n === 1 ? ' (local draft)' : ' (local draft ' + n + ')') + ext].filter(Boolean).join('/');
+        if (!current()) throw new Error('The active sync session changed.');
+        if (this.pathAccess.denial('create-file', target) || this.pathAccess.held(target)) throw new Error('Nextcloud cannot confirm write access to the destination.');
+        if (this.opts.app.vault.getAbstractFileByPath(target) || await this.opts.app.vault.adapter.exists(target)) continue;
+        if (await client.probeAccess?.(target)) continue;
+        if (!current()) throw new Error('The active sync session changed.');
+        await this.opts.app.vault.createBinary(target, data);
+        return target;
+      }
+      throw new Error('Choose a folder with a free name for the draft.');
+    });
+  }
+
+  async discardPermissionDraft(issue: AccessIssue): Promise<void> {
+    return this.withPermissionResolution(async (client, current) => {
+      const { path, action } = issue;
+      if (this.pathAccess.issue(path) !== issue || (action !== 'update' && action !== 'create-file')) return;
+      const before = await this.opts.localAdapter.stat(path);
+      if (before && before.size > MAX_HASH_SIZE) throw new Error('The draft is too large to verify safely here.');
+      const hash = before ? await sha256(await this.opts.localAdapter.readBinary(path)) : undefined;
+      const expectedId = this.pathAccess.node(path)?.fileId ?? this.opts.stateDB.getFile(path)?.remoteFileId;
+      const canWrite = () => current() && !this.pathAccess.unavailable(path) && !this.opts.isBeingEdited?.(path);
+      const remote = await client.statFile(path, true);
+      if (!canWrite()) throw new Error('The path is being edited or its access changed. The draft was kept.');
+      if (!expectedId && !remote && action === 'create-file') {
+        const file = this.opts.app.vault.getFileByPath(path);
+        if (!file || hash === undefined || hash !== await sha256(await this.opts.localAdapter.readBinary(path)) || !canWrite()) {
+          throw new Error('The local draft changed. Review it before moving it to the trash.');
+        }
+        // The confirmation promises the vault trash even if the global preference is permanent deletion.
+        this.opts.localAdapter.ignore(path, true);
+        await this.opts.app.vault.adapter.trashLocal(path);
+      } else {
+        if (!expectedId || remote?.fileId !== expectedId || !remote.etag || !remote.permissions?.includes('G')) {
+          throw new Error('Nextcloud did not confirm the original file. The draft was kept.');
+        }
+        await this.resolution.pullRemoteToLocal(client, path, { remote, local: { stat: before, hash, canWrite } });
+      }
+      this.pathAccess.clear(path);
+      await this.opts.stateDB.save();
+    });
   }
 
   async compareWithRemote(path: string): Promise<RemoteCompareResult> {
@@ -1536,6 +1646,7 @@ export class SyncEngine {
   }
 
   private assertFileRenameSettled(path: string): void {
+    if (this.pathAccess.held(path)) throw new Error('Resolve the Nextcloud access issue in Sync status before changing this path.');
     if (this.isRenameHeld(path)) throw Object.assign(new Error('Resolve the pending rename in Sync status before changing this path.'), { requiresManualResolution: true });
   }
 
@@ -1778,6 +1889,7 @@ export class SyncEngine {
     const missingLocally = new Set<string>();
     const isHeld = (path: string, remoteObservation = false): boolean =>
       (remoteObservation ? this.deferRemotePath(path) : this.isCreationDeferred(path))
+      || this.pathAccess.held(path)
       || replaced.has(path) || missingLocally.has(path)
       || ((replaced.size > 0 || missingLocally.size > 0)
         && ancestorMatching(path, parent => replaced.has(parent) || missingLocally.has(parent)) !== undefined);
@@ -1824,7 +1936,10 @@ export class SyncEngine {
     const remoteNames = [...(tokenPaths ?? remoteFiles.map(file => file.path))]
       .filter(path => !isHeld(path, true) && !this.isRenameHeld(path));
     await this.assertLocalPathIdentity(localNames.keys(), remoteNames, fullScan ? remoteFiles : undefined);
-    for (const path of tokenDeleted) await this.processRemoteDeletion(path, summary);
+    for (const path of tokenDeleted) {
+      this.pathAccess.missing(path);
+      await this.processRemoteDeletion(path, summary);
+    }
     const eligible = scopeFiles.filter(f => !this.isSystemExcluded(f.path));
     this.syncProgress = { processed: 0, total: eligible.length };
     if (eligible.length > 0) this.opts.statusBar.setProgress(0, eligible.length);
@@ -2082,6 +2197,7 @@ export class SyncEngine {
     }
 
     if (localChanged && !remoteChanged) {
+      if (this.holdReadOnlyDraft(remote.path, summary)) return;
       await this.uploadOrConflict(remote, base, remoteId, summary);
     } else if (!localChanged && remoteChanged) {
       if (this.deferIfBeingEdited(remote.path, 'download')) return;
@@ -2247,9 +2363,18 @@ export class SyncEngine {
     path: string, base: FileState | undefined, remote: RemoteFileInfo,
     remoteId: string, idType: FileState['idType'], summary: SyncSessionSummary,
   ): Promise<void> {
+    if (this.holdReadOnlyDraft(path, summary)) return Promise.resolve();
     return this.conflicts.handleConflict(
       this.currentConnection(), path, base, remote, remoteId, idType, summary,
     );
+  }
+
+  private holdReadOnlyDraft(path: string, summary: SyncSessionSummary): boolean {
+    const denied = this.pathAccess.denial('update', path);
+    if (!denied) return false;
+    this.pathAccess.record(denied);
+    this.recordError(summary, path, new PathAccessError(denied));
+    return true;
   }
 
   private resolveByPreferLocal(
@@ -2278,7 +2403,7 @@ export class SyncEngine {
 
 
   private async processRemoteDeletion(path: string, summary: SyncSessionSummary): Promise<void> {
-    if (this.deferRemotePath(path)) return;
+    if (this.deferRemotePath(path) || this.pathAccess.held(path)) return;
     const outcome = await this.deletion.processRemoteDeletion(path, summary);
     // The entry kept for the retry describes a file the server no longer has. A short-circuit would rebuild the
     // listing from State, report it as still on the server, and never retry (docs/spec.md §8a.5).

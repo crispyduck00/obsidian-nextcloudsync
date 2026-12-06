@@ -1,4 +1,5 @@
 import { DirState, NextcloudFeatures, RemoteFileInfo, RemoteDirInfo, SyncChanges, FileVersion, VaultRootOutcome } from '../types';
+import type { AccessNode, AccessObserver } from '../sync/access/PathAccess';
 
 export interface RemoteRootInfo {
   /** Vault-root collection ETag, or null when unavailable. */
@@ -38,6 +39,8 @@ export interface UploadOptions {
 }
 
 export interface IWebDAVClient {
+  observeAccess?(observer: AccessObserver): void;
+  probeAccess?(path: string): Promise<AccessNode | null>;
   /** Observed Group Folder mount paths and IDs from a complete, in-scope file listing. */
   onTeamMountListing?(root: RemoteRootInfo, mounts: ReadonlyMap<string, string>): void;
   connect(): Promise<NextcloudFeatures>;

@@ -2,9 +2,9 @@ import { App, FuzzySuggestModal, TFolder } from 'obsidian';
 
 // Choosing the vault root yields an empty string (logs then live at the vault root).
 export class FolderSuggestModal extends FuzzySuggestModal<TFolder> {
-  constructor(app: App, private readonly onChoose: (path: string) => void) {
+  constructor(app: App, private readonly onChoose: (path: string) => void, placeholder = 'Select a folder for log files…') {
     super(app);
-    this.setPlaceholder('Select a folder for log files…');
+    this.setPlaceholder(placeholder);
   }
 
   getItems(): TFolder[] {

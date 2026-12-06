@@ -38,6 +38,10 @@ import {
 import { isValidCreationMs, creationSeconds } from '../util/creationTime';
 import { withRetry } from '../util/retry';
 import { FolderMoveDav } from './dav/folderMove';
+import type { AccessNode, AccessObserver } from '../sync/access/PathAccess';
+
+const ACCESS_PROPERTIES = '<oc:permissions/><nc:is-mount-root/><nc:mount-type/>'
+  + '<nc:is-protected/><nc:is-deletable/><nc:is-renameable/><nc:is-moveable/>';
 
 const PROPFIND_BODY = `<?xml version="1.0" encoding="utf-8" ?>
 <d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">
@@ -52,6 +56,8 @@ const PROPFIND_BODY = `<?xml version="1.0" encoding="utf-8" ?>
     <nc:creation_time/>
   </d:prop>
 </d:propfind>`;
+
+const ACCESS_BODY = PROPFIND_BODY.replace('<oc:fileid/>', '<oc:fileid/>' + ACCESS_PROPERTIES);
 
 const DIRECTORY_PROTECTION_BODY = `<?xml version="1.0"?>
 <d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">
@@ -113,6 +119,7 @@ export class NextcloudClient implements IWebDAVClient {
   private readonly createdDirs = new RemoteDirCache();
   private existingRootRequired = false;
   private knownDirectories?: TrackedDirectories;
+  private accessObserver?: AccessObserver;
   onTeamMountListing?: IWebDAVClient['onTeamMountListing'];
 
   constructor(
@@ -122,6 +129,49 @@ export class NextcloudClient implements IWebDAVClient {
     private readonly remoteBase: string = '',
     private readonly diag?: (msg: string) => void,
   ) {}
+
+  observeAccess(observer: AccessObserver): void { this.accessObserver = observer; }
+
+  async probeAccess(path: string, includeAcl = false): Promise<AccessNode | null> {
+    const res = await this.reqReadonly({
+      url: this.remoteUrl(path), method: 'PROPFIND', throw: false,
+      body: includeAcl ? ACCESS_BODY.replace('<oc:fileid/>', '<oc:fileid/><nc:acl-enabled/>') : ACCESS_BODY,
+      headers: { Authorization: this.authHeader, Depth: '0', 'Content-Type': 'application/xml; charset=utf-8', ...NO_CACHE_HEADERS },
+    });
+    if (res.status === 404) {
+      this.accessObserver?.missing(path);
+      return null;
+    }
+    if (res.status !== 207) throw new NetworkError(res.status, res.text, 'PROPFIND');
+    const responses = readMultistatus(res.text, { op: 'probeAccess', path, status: res.status, method: 'PROPFIND' });
+    const response = responses.find(entry => hrefToRelative(this.baseUrl, this.remoteBase, readHref(entry)) === path);
+    const prop = response && readProp(response);
+    if (!prop) return null;
+    const node = this.readAccessNode(path, prop);
+    this.accessObserver?.observe([node]);
+    return node;
+  }
+
+  private readAccessNode(path: string, prop: Element): AccessNode {
+    const value = (name: string, ns = NC_NS) => prop.getElementsByTagNameNS(ns, name)[0]?.textContent?.trim();
+    const bool = (name: string) => {
+      const raw = value(name)?.toLowerCase();
+      return raw === 'true' || raw === '1' ? true : raw === 'false' || raw === '0' ? false : undefined;
+    };
+    const permissions = value('permissions', 'http://owncloud.org/ns');
+    const mountRoot = bool('is-mount-root');
+    const mountType = value('mount-type');
+    const protection = bool('is-protected');
+    // This DAV boolean is an empty successful prop when Group Folders reports false.
+    const aclEnabled = value('acl-enabled') === '' ? false : bool('acl-enabled');
+    const restricted = [['is-deletable', 'D'], ['is-renameable', 'N'], ['is-moveable', 'V']]
+      .filter(([name]) => bool(name) === false).map(([, flag]) => flag).join('');
+    return { path, fileId: readOwncloudProps(prop).fileId, directory: readIsCollection(prop),
+      ...(permissions !== undefined ? { permissions } : {}), ...(mountRoot !== undefined ? { mountRoot } : {}),
+      ...(mountType !== undefined ? { mountType } : {}), ...(protection !== undefined ? { protected: protection } : {}),
+      ...(aclEnabled !== undefined ? { aclEnabled } : {}),
+      ...(permissions !== undefined || restricted ? { restricted } : {}) };
+  }
 
   private get baseUrl(): string {
     // encodeServerUrl: the configured Server URL may end in a subfolder containing a space or
@@ -257,7 +307,7 @@ export class NextcloudClient implements IWebDAVClient {
         'Content-Type': 'application/xml; charset=utf-8',
         ...NO_CACHE_HEADERS,
       },
-      body: observeMounts
+      body: this.accessObserver ? ACCESS_BODY : observeMounts
         ? PROPFIND_BODY.replace('<oc:fileid/>', '<oc:fileid/><nc:mount-type/><nc:is-mount-root/>')
         : PROPFIND_BODY,
       throw: false,
@@ -265,11 +315,20 @@ export class NextcloudClient implements IWebDAVClient {
     // A 404 on the vault folder itself is NOT an empty listing (issue #50, docs/spec.md §5.2): an empty listing drives absence-based
     // deletion, a missing folder drives a re-seed. Subpaths keep the empty meaning.
     if (res.status === 404) {
+      this.accessObserver?.missing(path);
       if (path === '') throw new RemoteRootMissingError();
       return [];
     }
     if (res.status !== 207) throw new NetworkError(res.status, res.text, 'PROPFIND');
-    return await this.parsePropfindResponse(res.text, { op: 'getFiles', path, status: res.status, method: 'PROPFIND' }, observeMounts);
+    const files = await this.parsePropfindResponse(res.text, { op: 'getFiles', path, status: res.status, method: 'PROPFIND' }, observeMounts);
+    // App ACL metadata can require a database lookup. Ask once per affected mount, only when
+    // an otherwise ordinary deletion might instead be an ACL-hidden path.
+    const observer = this.accessObserver;
+    if (observer) await Promise.all(observer.groupAbsences().map(async mount => {
+      const group = await this.probeAccess(mount, true).catch(() => null);
+      if (group) observer.confirmOrdinaryGroupAbsence(group);
+    }));
+    return files;
   }
 
   // Depth:0 state of ONE file (docs/spec.md §5.7), parsed by the SAME parsePropfindResponse as the full scan so processRemoteFile
@@ -285,10 +344,14 @@ export class NextcloudClient implements IWebDAVClient {
         'Content-Type': 'application/xml; charset=utf-8',
         ...NO_CACHE_HEADERS,
       },
-      body: includePermissions ? PROPFIND_BODY.replace('<oc:fileid/>', '<oc:fileid/><oc:permissions/>') : PROPFIND_BODY,
+      body: this.accessObserver ? ACCESS_BODY
+        : includePermissions ? PROPFIND_BODY.replace('<oc:fileid/>', '<oc:fileid/><oc:permissions/>') : PROPFIND_BODY,
       throw: false,
     });
-    if (res.status === 404) return null; // no such file (or its parent folder does not exist)
+    if (res.status === 404) {
+      this.accessObserver?.missing(remotePath);
+      return null;
+    }
     if (res.status !== 207) throw new NetworkError(res.status, res.text, 'PROPFIND');
     const entries = await this.parsePropfindResponse(res.text, { op: 'statFile', path: remotePath, status: res.status, method: 'PROPFIND' });
     return entries.find(file => file.path === remotePath) ?? null;
@@ -304,7 +367,7 @@ export class NextcloudClient implements IWebDAVClient {
         url: this.remoteUrl(''),
         method: 'PROPFIND',
         headers: { Authorization: this.authHeader, Depth: '0', 'Content-Type': 'application/xml; charset=utf-8', ...NO_CACHE_HEADERS },
-        body: PROPFIND_BODY,
+        body: this.accessObserver ? ACCESS_BODY : PROPFIND_BODY,
         throw: false,
       });
       if (res.status !== 207) return { etag: null, fileId: null };
@@ -312,6 +375,9 @@ export class NextcloudClient implements IWebDAVClient {
       this.verifyListedRoot(responses);
       const prop = readProp(responses[0]);
       if (!prop) return { etag: null, fileId: null };
+      if (this.accessObserver && hrefToRelative(this.baseUrl, this.remoteBase, readHref(responses[0])) === '') {
+        this.accessObserver.observe([this.readAccessNode('', prop)]);
+      }
 
       const etagRaw = prop.getElementsByTagNameNS('DAV:', 'getetag')[0]?.textContent?.replace(/"/g, '') ?? null;
       const etag = etagRaw && etagRaw.length > 0 ? etagRaw : null;
@@ -973,19 +1039,25 @@ export class NextcloudClient implements IWebDAVClient {
     const mounts = observeMounts ? new Map<string, string>() : undefined;
     let root: RemoteRootInfo | undefined;
     const results: RemoteFileInfo[] = [];
+    const access = this.accessObserver ? [] as AccessNode[] : undefined;
     const responses = readMultistatus(xml, ctx);
-    if (ctx.op === 'getFiles' && ctx.path === '') this.verifyListedRoot(responses);
+    if (ctx.op === 'getFiles' && ctx.path === '') {
+      try { this.verifyListedRoot(responses); }
+      catch (error) { this.accessObserver?.missing(''); throw error; }
+    }
     for (let i = 0; i < responses.length; i++) {
       // Yield periodically so parsing a large Depth:infinity listing does not freeze the UI or trigger an Android ANR (FR-027).
       if (i > 0 && i % PARSE_YIELD_EVERY === 0) await new Promise((r) => window.setTimeout(r, 0));
       const resp = responses[i];
       const prop = readProp(resp);
       if (!prop) continue;
+      const path = hrefToRelative(this.baseUrl, this.remoteBase, readHref(resp));
+      if (path === null || (ctx.op === 'statFile' && path !== ctx.path)) continue;
+      if (access) access.push(this.readAccessNode(path, prop));
       if (readIsCollection(prop)) {
         if (mounts) {
-          const path = hrefToRelative(this.baseUrl, this.remoteBase, readHref(resp));
           if (path === '') root = { fileId: readOwncloudProps(prop).fileId, etag: readDavProps(prop).etag };
-          if (path !== null && prop.getElementsByTagNameNS(NC_NS, 'mount-type')[0]?.textContent === 'group'
+          if (prop.getElementsByTagNameNS(NC_NS, 'mount-type')[0]?.textContent === 'group'
               && (path === '' || /^(true|1)$/.test(prop.getElementsByTagNameNS(NC_NS, 'is-mount-root')[0]?.textContent ?? ''))) {
             const id = readOwncloudProps(prop).fileId;
             if (id) mounts.set(path, id);
@@ -994,14 +1066,14 @@ export class NextcloudClient implements IWebDAVClient {
         continue;
       }
 
-      const path = hrefToRelative(this.baseUrl, this.remoteBase, readHref(resp));
-      if (path === null || path === '') continue; // Skip entries outside the base folder or the folder itself
+      if (path === '') continue;
       const { etag, size, lastModified } = readDavProps(prop);
       const { checksum, fileId } = readOwncloudProps(prop);
       const { creationTime } = readNextcloudProps(prop);
       const permissions = prop.getElementsByTagNameNS('http://owncloud.org/ns', 'permissions')[0]?.textContent?.trim();
       results.push({ path, fileId, checksum, etag, size, lastModified, creationTime, ...(permissions ? { permissions } : {}) });
     }
+    if (access) this.accessObserver?.observe(access, ctx.op === 'getFiles' ? ctx.path : undefined);
     if (root?.fileId && root.etag && mounts) this.onTeamMountListing?.(root, mounts);
     return results;
   }

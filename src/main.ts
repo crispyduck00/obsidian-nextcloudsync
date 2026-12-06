@@ -47,6 +47,7 @@ const MIN_OBSIDIAN_VERSION = '1.13.0';
 const EDIT_WINDOW_MS = 2000;
 
 export default class ObsidianNextcloudsync extends Plugin {
+  private readOnlyVault?: import('./ui/ReadOnlyVault').ReadOnlyVault;
   settings!: DavSyncSettings;
   syncEngine?: SyncEngine;
   private unloading = false;
@@ -609,6 +610,7 @@ export default class ObsidianNextcloudsync extends Plugin {
   // The editor may be ahead of what is on disk, so a remote->local write would land under the cursor.
   // Prunes as it reads, so the map stays the size of what is actually being edited.
   isBeingEdited(path: string): boolean {
+    if (this.readOnlyVault?.isEditing(path)) return true;
     const at = this.lastLocalEdit.get(path);
     if (at === undefined) return false;
     if (Date.now() - at < EDIT_WINDOW_MS) return true;
@@ -695,7 +697,37 @@ export default class ObsidianNextcloudsync extends Plugin {
           new Notice(`Could not forget the move: ${(error as Error).message}`, 6000);
         }
       },
+      {
+        copy: path => { void this.selectPermissionCopyFolder(path); },
+        discard: async issue => {
+          const engine = this.syncEngine;
+          const confirmed = await confirmModal(this.app, {
+            title: issue.action === 'create-file' ? 'Trash local draft' : 'Use the current Nextcloud copy',
+            message: issue.action === 'create-file'
+              ? 'Move the local draft to the vault trash if Nextcloud confirms the name is unused?'
+              : 'Replace the local draft with the current version of the same file on Nextcloud?',
+            cta: issue.action === 'create-file' ? 'Move to trash' : 'Use server copy',
+            destructive: true,
+          });
+          if (!confirmed) return;
+          if (!engine || this.syncEngine !== engine) throw new Error('The active sync session changed.');
+          await engine.discardPermissionDraft(issue);
+        },
+        retry: async issue => { await this.syncEngine?.retryPermissionIssue(issue); },
+      },
     ).open();
+  }
+
+  private async selectPermissionCopyFolder(path: string): Promise<void> {
+    const engine = this.syncEngine;
+    if (!engine) return;
+    const { FolderSuggestModal } = await import('./ui/FolderSuggestModal');
+    if (engine !== this.syncEngine) return;
+    new FolderSuggestModal(this.app, destination => {
+      if (engine !== this.syncEngine) { new Notice('The active sync session changed.'); return; }
+      void engine.copyPermissionDraft(path, destination).then(copy => new Notice('Local draft saved as ' + copy))
+        .catch(error => new Notice((error as Error).message));
+    }, 'Choose a writable Nextcloud folder…').open();
   }
 
   // Works without a configured engine: then the on-disk state file is reset directly. With an engine,
@@ -880,6 +912,8 @@ export default class ObsidianNextcloudsync extends Plugin {
   // Without this on re-login/account switch, the old engine's auto-sync timer keeps running, its
   // status-bar item is never removed, and two engines read/write the same StateDB concurrently.
   private teardownSyncEngine(): void {
+    this.readOnlyVault?.destroy();
+    this.readOnlyVault = undefined;
     this.watchQueue?.clear();
     this.newFolderQueue?.clear();
     this.localCreations.clear();
@@ -1008,6 +1042,7 @@ export default class ObsidianNextcloudsync extends Plugin {
     const { NoticeStatusBar } = await import('./ui/NoticeStatusBar');
     const { NullStatusBar } = await import('./ui/NullStatusBar');
     const { MobileSyncStatusItem } = await import('./ui/MobileSyncStatusItem');
+    const { ReadOnlyVault } = await import('./ui/ReadOnlyVault');
     const { WebDAVFactory } = await import('./network/WebDAVFactory');
     const { loadAppPassword } = await import('./settings/SettingTab');
     if (this.unloading) return;
@@ -1091,6 +1126,13 @@ export default class ObsidianNextcloudsync extends Plugin {
       logger: this.logger,
       isRemoteMirrorOpen: () => this.mirrorInProgress,
       onTeamMountDiscovered: () => this.pushSyncScheduler?.teamMountDiscovered(),
+      onPathAccessChange: () => {
+        const access = this.syncEngine?.pathAccess;
+        if (!access) return;
+        if (access.hasMetadata()) this.readOnlyVault ??= new ReadOnlyVault(this.app, access);
+        this.readOnlyVault?.schedule();
+        androidStatus?.setPermissionIssueCount(access.pending().length + access.unavailablePaths().length);
+      },
       onFeatures: (features) => {
         // Lets the settings screen recommend an upgrade; persisted only on change.
         if (features.version && features.version !== this.settings.lastKnownServerVersion) {
@@ -1099,6 +1141,10 @@ export default class ObsidianNextcloudsync extends Plugin {
         }
       },
     });
+    if (this.syncEngine.pathAccess.hasMetadata()) {
+      this.readOnlyVault = new ReadOnlyVault(this.app, this.syncEngine.pathAccess);
+      androidStatus?.setPermissionIssueCount(this.syncEngine.pathAccess.pending().length + this.syncEngine.pathAccess.unavailablePaths().length);
+    }
     androidStatus?.setNetworkAvailable(this.syncEngine.canRunWatchSync());
     this.refreshMobileConflictStatus();
 
@@ -1115,7 +1161,7 @@ export default class ObsidianNextcloudsync extends Plugin {
       const delayMs = this.settings.startupSyncDelaySeconds * 1000;
       const engine = this.syncEngine;
       window.setTimeout(() => {
-        if (!this.unloading && this.syncEngine === engine) void engine.syncManual();
+        if (!this.unloading && this.syncEngine === engine) void engine.syncManual({ refreshRemote: true });
       }, delayMs);
     }
   }

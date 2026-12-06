@@ -53,6 +53,8 @@ export interface MirrorDeps {
   enumerateIncludedConfigPaths(): Promise<string[]>;
   isSystemExcluded(path: string): boolean;
   hasPendingRenames?(): boolean;
+  isPermissionHeld?(path: string): boolean;
+  isReadOnly?(path: string): boolean;
   // Writes the state DB, the merge bases and the history to disk; rejects when a write fails.
   persist(): Promise<void>;
   // Mirror can run before any sync has, so this may need to connect.
@@ -155,7 +157,17 @@ export class MirrorService {
       localFiles.push({ path, hash, knownRemoteHash: knownHashes.get(path), size: st.size, mtime: st.mtime });
     }
 
-    return buildMirrorPlan(remoteFiles, localFiles, localDirs, (p) => this.deps.isSystemExcluded(p), true, null, remoteDirs);
+    const held = new Set<string>();
+    for (const { path } of localFiles) if (await this.keepsPermissionDraft(path)) held.add(path);
+    return buildMirrorPlan(remoteFiles, localFiles, localDirs,
+      path => this.deps.isSystemExcluded(path) || this.deps.isPermissionHeld?.(path) === true || held.has(path), true, null, remoteDirs);
+  }
+
+  private async keepsPermissionDraft(path: string): Promise<boolean> {
+    if (this.deps.isPermissionHeld?.(path)) return true;
+    if (!this.deps.isReadOnly?.(path) || !await this.deps.localAdapter.stat(path)) return false;
+    const base = this.deps.stateDB.getFile(path);
+    return !base || base.isConflicted || await sha256(await this.deps.localAdapter.readBinary(path)) !== base.localHash;
   }
 
   // The caller must pass an `ok:true` plan and have aborted any in-flight sync. Local-only files go through
@@ -168,6 +180,8 @@ export class MirrorService {
     if (client.inspectDirectory) {
       try {
         await assertTrackedParentReadable(client, this.deps.stateDB, '');
+        // The confirmation may have been open while Nextcloud access changed without a new ETag.
+        if ('observeAccess' in client && this.deps.isPermissionHeld) await client.getFiles('');
       } catch (err) {
         result.errors.push({ path: '', message: `The mirror was stopped before any changes: ${(err as Error).message}` });
         return result;
@@ -217,6 +231,7 @@ export class MirrorService {
         const failedDeletes: Array<{ path: string; message: string; isDir: boolean }> = [];
         const removeLocal = async (path: string, isDir: boolean): Promise<void> => {
           try {
+            if (await this.keepsPermissionDraft(path)) throw new Error('Local data was kept because Nextcloud access is restricted.');
             if (await client.remoteExists(path)) throw new Error('The remote path is still present or its status is uncertain. Rebuild the mirror plan.');
             const outcome = await this.deps.deletion.processRemoteDeletion(path, summary, isDir ? 'empty-directory' : 'file');
             if (outcome.status === 'deleted') result.deleted++;
@@ -244,6 +259,7 @@ export class MirrorService {
         // Remote folders missing locally; progress is not ticked because creation is not part of the total.
         for (const path of plan.createDirs) {
           try {
+            if (this.deps.isPermissionHeld?.(path)) continue;
             await this.deps.app.vault.adapter.mkdir(normalizePath(path));
             result.createdDirs++;
           } catch (err) {
@@ -255,7 +271,7 @@ export class MirrorService {
           plan.remoteFiles,
           new Set(plan.downloads.map((d) => d.path)),
           this.deps.stateDB.getAllFiles().map((f) => f.path),
-          (p) => this.deps.isSystemExcluded(p),
+          (p) => this.deps.isSystemExcluded(p) || this.deps.isPermissionHeld?.(p) === true,
           leftoverFiles,
         );
         const plannedByPath = new Map(plan.skipped.map((s) => [s.path, s] as const));
@@ -278,11 +294,13 @@ export class MirrorService {
         }
         // Also clears entries whose local file was already absent but still tracked.
         for (const path of toDrop) {
+          if (await this.keepsPermissionDraft(path)) continue;
           this.deps.stateDB.deleteFile(path);
           this.deps.mergeBase.drop(path);
         }
         // A leftover stays tracked at its current content, so the next sync retries the deletion instead of uploading it.
         for (const path of leftoverFiles) {
+          if (await this.keepsPermissionDraft(path)) continue;
           const st = await this.deps.localAdapter.stat(path);
           if (!st) continue;
           let localHash = '';
@@ -301,7 +319,7 @@ export class MirrorService {
           plan.remoteDirs,
           localDirsNow,
           this.deps.stateDB.getAllDirs().map((d) => d.path),
-          (p) => this.deps.isSystemExcluded(p),
+          (p) => this.deps.isSystemExcluded(p) || this.deps.isPermissionHeld?.(p) === true,
           leftoverDirs,
         );
         for (const d of dirs.toTrack) this.deps.stateDB.setDir({ path: d.path, remoteFileId: d.remoteFileId });
@@ -348,6 +366,9 @@ export class MirrorService {
     for (const remote of [...rest, ...manifests]) {
       const { remoteId, idType } = remoteIdOf(remote);
       try {
+        if (await this.keepsPermissionDraft(remote.path)) {
+          throw new Error('Local data was kept because Nextcloud access is restricted.');
+        }
         const before = summary.downloadedCount;
         await this.deps.transfer.downloadFile(client, remote, remoteId, idType, summary);
         if (summary.downloadedCount > before) result.downloaded++;

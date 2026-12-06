@@ -1,3 +1,5 @@
+import type { AccessSnapshot } from './sync/access/PathAccess';
+
 /** Opt-in categories for config-folder sync; only consulted when `syncConfigFolder` is on (docs/spec.md §7). */
 export interface ConfigSyncCategories {
   /** bookmarks.json. */
@@ -255,6 +257,7 @@ export interface SyncState {
   directories?: Record<string, DirState>;
   pendingFileRenames?: PendingFileRename[];
   pendingFolderMoves?: PendingFolderMove[];
+  pathAccess?: Record<string, AccessSnapshot>;
   /** Legacy root ETag, discarded on load because older clients could omit size-skipped files. */
   remoteRootEtag?: string | null;
   /** Last usable root listing and the server entries that a size skip left outside the common base. */

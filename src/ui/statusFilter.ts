@@ -1,6 +1,7 @@
 // Pure filter logic for the Sync Status dialog, kept apart from the view so it is testable without a DOM.
 
 import { PendingFileRename, PendingFolderMove, SyncErrorDetail, SyncFileOp, SyncHistoryEntry, SyncSessionSummary } from '../types';
+import type { AccessIssue } from '../sync/access/PathAccess';
 
 export interface SyncStatusReport {
   summary: SyncSessionSummary | null;
@@ -9,6 +10,8 @@ export interface SyncStatusReport {
   history: SyncHistoryEntry[];
   pendingFileRenames?: readonly PendingFileRename[];
   pendingFolderMoves?: readonly PendingFolderMove[];
+  permissionIssues?: readonly AccessIssue[];
+  unavailablePaths?: readonly string[];
 }
 
 export const ALL_FILTER_OPS: SyncFileOp[] = [
