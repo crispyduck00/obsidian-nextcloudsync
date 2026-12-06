@@ -105,6 +105,35 @@ describe('effective Nextcloud access', () => {
     expect(entries).toHaveBeenCalledTimes(1);
   });
 
+  it.each([undefined, ''])('holds a writable replacement before the first permissions baseline (%s)', completeAt => {
+    const original = node('Former share.md', 'G', { fileId: 'original' });
+    const replacement = node(original.path, 'GWDNV', { fileId: 'new-private-file' });
+    const tracked = { id: () => original.fileId, entries: () => [original] };
+    let saved: AccessSnapshot | undefined;
+    const access = new PathAccess('vault', undefined, snapshot => { saved = snapshot; }, tracked);
+
+    access.observe([replacement], completeAt);
+    expect(access.node(original.path)?.fileId).toBe(original.fileId);
+    expect(access.held(original.path)).toBe(true);
+
+    const restarted = new PathAccess('vault', saved, undefined, tracked);
+    restarted.observe([replacement], '');
+    expect(restarted.held(original.path)).toBe(true);
+    restarted.observe([original], '');
+    expect(restarted.held(original.path)).toBe(false);
+  });
+
+  it.each([undefined, ''])('lets an ordinary writable file be replaced after observing its permissions (%s)', completeAt => {
+    const original = node('Private.md', 'GWDNV');
+    const replacement = { ...original, fileId: 'other-private-file' };
+    const tracked = { id: () => original.fileId, entries: () => [original] };
+    const access = new PathAccess('vault', undefined, undefined, tracked);
+    access.observe([original], completeAt);
+    access.observe([replacement], '');
+    expect(access.node(original.path)?.fileId).toBe(replacement.fileId);
+    expect(access.held(original.path)).toBe(false);
+  });
+
   it('keeps pending changes across restarts, scoped to the account', () => {
     let saved: AccessSnapshot | undefined;
     const access = new PathAccess('account A', undefined, snapshot => { saved = snapshot; });
