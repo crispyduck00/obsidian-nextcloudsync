@@ -6,6 +6,7 @@ import { parentDir } from '../sync/policy';
 interface MutableView extends MarkdownView {
   setMode?(mode: { type: string }): Promise<boolean>;
   writeData?(file: TFile, value: string, previous: string): Promise<void>;
+  lastSavedData?: string | null;
 }
 interface Explorer extends View {
   tree?: {
@@ -201,12 +202,21 @@ export class ReadOnlyVault {
       // must still match the on-disk contents before this local-only save is allowed.
       const denied = this.access.denial('update', file.path);
       if (denied) this.access.record(denied);
-      await this.nativeProcess(file, current => {
-        if (this.disposed || view.file !== file || (current !== previous && current !== value)) {
-          throw new Error('The local file changed while the open draft was being saved.');
-        }
-        return value;
-      });
+      try {
+        await this.nativeProcess(file, current => {
+          if (this.disposed || view.file !== file || (current !== previous && current !== value)) {
+            throw new Error('The local file changed while the open draft was being saved.');
+          }
+          return value;
+        });
+      } catch (error) {
+        // TextFileView sets its saved marker before awaiting writeData. Restore it as its native
+        // writeData does on failure, so the next attempt cannot close an unsaved editor as clean.
+        if (view.file === file && view.lastSavedData === value) view.lastSavedData = previous;
+        const recovery = this.app.fileManager as App['fileManager'] & { storeTextFileBackup?(path: string, value: string): Promise<void> };
+        await recovery.storeTextFileBackup?.(file.path, value);
+        throw error;
+      }
     });
     const preventEdit = (event: Event) => {
       if (!view.file || !this.access.readOnly(view.file.path) || !(event.target instanceof Element)) return;

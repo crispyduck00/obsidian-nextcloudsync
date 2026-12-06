@@ -1,6 +1,8 @@
-import { App, TFile, TFolder } from 'obsidian';
+import { App, MarkdownView, TFile, TFolder } from 'obsidian';
 import { PathAccess } from '../../../../src/sync/access/PathAccess';
 import { ReadOnlyVault } from '../../../../src/ui/ReadOnlyVault';
+
+jest.mock('obsidian', () => ({ ...jest.requireActual('obsidian'), MarkdownView: class {} }));
 
 function host() {
   const FakeFile = TFile as unknown as new (path: string) => TFile;
@@ -88,6 +90,51 @@ describe('Obsidian access guards', () => {
       await expect((manager.renameFile as App['fileManager']['renameFile'])(sibling, 'Other.md'))
         .rejects.toMatchObject({ issue: { blockedBy: file.path } });
       expect(original).not.toHaveBeenCalled();
+    } finally { guards.destroy(); }
+  });
+
+  it.each([
+    { disk: 'Last saved', outcome: 'preview', kept: 'Open draft', saved: 'Open draft' },
+    { disk: 'Concurrent local edit', outcome: 'source', kept: 'Concurrent local edit', saved: 'Last saved' },
+  ])('handles a rights change with $disk on disk', async ({ disk, outcome, kept, saved }) => {
+    const { app, vault, file } = host();
+    let onDisk = disk;
+    vault.process.mockImplementation(async (_file, edit) => { onDisk = edit(onDisk); return onDisk; });
+    let mode = 'source';
+    const stored = { type: 'markdown', state: { file: file.path, mode } };
+    const view = Object.assign(new (MarkdownView as unknown as new () => object)(), {
+      file,
+      lastSavedData: 'Last saved',
+      getMode: () => mode,
+      containerEl: { addEventListener: jest.fn(), removeEventListener: jest.fn(), querySelector: () => null },
+      async save() {
+        const previous = this.lastSavedData;
+        this.lastSavedData = 'Open draft';
+        await this.writeData(file, 'Open draft', previous);
+      },
+      async writeData(note: TFile, value: string, _previous: string) { await vault.modify(note, value); },
+    });
+    const leaf = {
+      view, getViewState: () => stored,
+      async setViewState(state: typeof stored) { mode = state.state.mode; },
+    };
+    Object.assign(app.workspace, { getLeavesOfType: (type: string) => type === 'markdown' ? [leaf] : [] });
+    let frame!: FrameRequestCallback;
+    window.requestAnimationFrame = callback => { frame = callback; return 1; };
+    const access = new PathAccess('vault');
+    access.observe([{ path: file.path, fileId: 'read', directory: false, permissions: 'G' }]);
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    try {
+      frame(0);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(onDisk).toBe(kept);
+      expect(mode).toBe(outcome);
+      expect(view.lastSavedData).toBe(saved);
+      expect(access.issue(file.path)).toMatchObject({ action: 'update', reason: 'read-only' });
+      if (outcome === 'preview') {
+        await leaf.setViewState(stored);
+        expect(mode).toBe('preview');
+      }
     } finally { guards.destroy(); }
   });
 });
