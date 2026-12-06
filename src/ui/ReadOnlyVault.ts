@@ -86,9 +86,15 @@ export class ReadOnlyVault {
     if (typeof old !== 'function') return;
     const inherited = !Object.hasOwn(owner as object, key);
     const bound = old.bind(owner) as NonNullable<T[K]>;
-    const installed = wrapper(bound);
+    const guarded = wrapper(bound);
+    let active = true;
+    const installed = ((...args: unknown[]) => {
+      const call = (active ? guarded : bound) as (...args: unknown[]) => unknown;
+      return call(...args);
+    }) as T[K];
     owner[key] = installed;
     cleanup.push(() => {
+      active = false; // Another plugin may still call through this wrapper.
       if (owner[key] !== installed) return;
       if (inherited) delete owner[key];
       else owner[key] = old;

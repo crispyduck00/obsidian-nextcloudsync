@@ -93,6 +93,27 @@ describe('Obsidian access guards', () => {
     } finally { guards.destroy(); }
   });
 
+  it('lets a new account use its own rights when another plugin has wrapped a guarded method', async () => {
+    const { app, vault, file } = host();
+    const original = vault.modify;
+    const priorAccess = new PathAccess('reader');
+    priorAccess.observe([{ path: file.path, fileId: 'old', directory: false, permissions: 'G' }]);
+    const prior = new ReadOnlyVault(app as unknown as App, priorAccess);
+    const guarded = vault.modify;
+    const externalWrapper = jest.fn((...args: Parameters<typeof guarded>) => guarded(...args));
+    vault.modify = externalWrapper;
+    prior.destroy();
+
+    const nextAccess = new PathAccess('writer');
+    nextAccess.observe([{ path: file.path, fileId: 'new', directory: false, permissions: 'GW' }]);
+    const next = new ReadOnlyVault(app as unknown as App, nextAccess);
+    try {
+      await expect(vault.modify(file, 'Allowed update')).resolves.toBeUndefined();
+      expect(original).toHaveBeenCalledTimes(1);
+    } finally { next.destroy(); }
+    expect(vault.modify).toBe(externalWrapper);
+  });
+
   it('preflights the entire explorer selection before bulk delete or cut/paste', async () => {
     const { app, vault, file, sibling, folder } = host();
     Object.assign(file, { name: 'Read.md' });
