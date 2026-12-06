@@ -3,6 +3,7 @@ import type { StateDB } from '../data/StateDB';
 import type { IWebDAVClient } from '../network/IWebDAVClient';
 import { isSafeVaultRelativePath } from '../network/remotePath';
 import { FolderMoveBlockedError, NetworkError, type FolderMoveIssue, type PendingFolderMove } from '../types';
+import { PathAccessError } from './access/PathAccess';
 
 const messages: Record<FolderMoveIssue, string> = {
   locked: 'Nextcloud has locked the folder or a file inside it. Sync will retry the move.',
@@ -36,6 +37,7 @@ function validPath(path: string): boolean {
 
 function issueFor(error: unknown): FolderMoveIssue {
   if (error instanceof FolderMoveBlockedError) return error.issue;
+  if (error instanceof PathAccessError) return 'protected';
   if (error instanceof NetworkError) {
     if (error.status === 423) return 'locked';
     if (error.status === 403) return 'protected';

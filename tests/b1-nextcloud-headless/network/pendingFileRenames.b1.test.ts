@@ -118,6 +118,27 @@ describeLive('Persistent file renames on Nextcloud', getEnv => {
     }
   });
 
+  it('lets a refused MOVE be cancelled by returning the local file to its original path', async () => {
+    const { owner, ws, device: d } = await writableShare(getEnv());
+    try {
+      const originalId = (await owner.statFile(oldPath))?.fileId;
+      const move = jest.spyOn(d.client, 'moveFile').mockRejectedValueOnce(new NetworkError(403, 'test denial', 'MOVE'));
+      await d.vault.adapter.rename(oldPath, newPath);
+      d.engine.rememberFileRename(oldPath, newPath);
+      await d.sync();
+      expect(d.engine.getStatusReport().pendingFileRenames).toEqual([expect.objectContaining({ issue: 'denied' })]);
+      expect(d.engine.getStatusReport().permissionIssues).toEqual([]);
+
+      await d.vault.adapter.rename(newPath, oldPath);
+      d.engine.rememberFileRename(newPath, oldPath);
+      await d.sync();
+      expect(move).toHaveBeenCalledTimes(1);
+      expect(d.engine.getStatusReport().pendingFileRenames).toEqual([]);
+      expect((await owner.statFile(oldPath))?.fileId).toBe(originalId);
+      expect(await owner.statFile(newPath)).toBeNull();
+    } finally { await cleanupWorkspace(owner, ws); }
+  });
+
   it('recovers a completed MOVE after a lost response and a restart', async () => {
     const { owner, ws, peer, device: d } = await writableShare(getEnv());
     try {

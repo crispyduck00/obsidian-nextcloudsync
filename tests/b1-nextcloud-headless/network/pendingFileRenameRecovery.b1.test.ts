@@ -10,13 +10,13 @@ describeLive('File rename recovery and conflicts on Nextcloud', getEnv => {
     const { ws, client } = await setupWorkspace(env);
     try {
       await client.uploadFile('Old.md', textBuf('template\n'));
-      const d = makeDevice(env, ws.name, 'unobserved');
+      const d = makeDevice(env, ws.remoteBase, 'unobserved');
       await d.sync();
       const originalId = (await client.statFile('Old.md'))?.fileId;
       await client.uploadFile('Old.md', textBuf('edited independently on the server\n'));
       await d.vault.adapter.remove('Old.md');
       d.vault.seedLocal('Other folder/New.md', 'template\n');
-      const restarted = await restartDevice(env, ws.name, d);
+      const restarted = await restartDevice(env, ws.remoteBase, d);
       await restarted.sync();
 
       expect((await client.statFile('Old.md'))?.fileId).toBe(originalId);
@@ -34,7 +34,7 @@ describeLive('File rename recovery and conflicts on Nextcloud', getEnv => {
       // Freeze X-OC-MTime so identical-length revisions can share a Nextcloud ETag.
       const mtime = 1_700_000_000_000;
       await client.uploadFile('Old.md', textBuf('initial\n'), mtime);
-      const d = makeDevice(env, ws.name, 'unobserved-peer-edit');
+      const d = makeDevice(env, ws.remoteBase, 'unobserved-peer-edit');
       await d.sync();
       const originalId = (await client.statFile('Old.md'))?.fileId;
       await d.vault.adapter.rename('Old.md', 'New.md');
@@ -59,7 +59,7 @@ describeLive('File rename recovery and conflicts on Nextcloud', getEnv => {
     const { ws, client } = await setupWorkspace(env);
     try {
       await client.uploadFile('Old.md', textBuf('original'));
-      const d = makeDevice(env, ws.name, 'directory-target');
+      const d = makeDevice(env, ws.remoteBase, 'directory-target');
       await d.sync();
       const originalId = (await client.statFile('Old.md'))?.fileId;
       await d.vault.adapter.rename('Old.md', 'Target');
@@ -87,8 +87,8 @@ describeLive('File rename recovery and conflicts on Nextcloud', getEnv => {
     const { ws, client } = await setupWorkspace(env);
     try {
       await client.uploadFile('Old.md', textBuf('original'));
-      const d1 = makeDevice(env, ws.name, 'same-A');
-      const d2 = makeDevice(env, ws.name, 'same-B');
+      const d1 = makeDevice(env, ws.remoteBase, 'same-A');
+      const d2 = makeDevice(env, ws.remoteBase, 'same-B');
       const id = (await client.statFile('Old.md'))?.fileId;
       await d1.sync();
       await d2.sync();
@@ -115,7 +115,7 @@ describeLive('File rename recovery and conflicts on Nextcloud', getEnv => {
     try {
       await client.uploadFile('Old.md', textBuf('original'));
       await client.uploadFile('Taken.md', textBuf('unrelated'));
-      const d = makeDevice(env, ws.name, 'third-name');
+      const d = makeDevice(env, ws.remoteBase, 'third-name');
       await d.sync();
       const originalId = (await client.statFile('Old.md'))?.fileId;
       // The other note remains on the server and in tracking when this device moves into its vacant path.
@@ -142,8 +142,8 @@ describeLive('File rename recovery and conflicts on Nextcloud', getEnv => {
     const { ws, client } = await setupWorkspace(env);
     try {
       await client.uploadFile('Old.md', textBuf('original'));
-      const winner = makeDevice(env, ws.name, 'different-A');
-      const other = makeDevice(env, ws.name, 'different-B');
+      const winner = makeDevice(env, ws.remoteBase, 'different-A');
+      const other = makeDevice(env, ws.remoteBase, 'different-B');
       const id = (await client.statFile('Old.md'))?.fileId;
       await winner.sync();
       await other.sync();
@@ -173,7 +173,7 @@ describeLive('File rename recovery and conflicts on Nextcloud', getEnv => {
       const source = 'Öl und Salz 100%.md';
       const destination = 'Öl und salz 100%.md';
       await client.uploadFile(source, textBuf('original'));
-      const d = makeDevice(env, ws.name, 'case-change');
+      const d = makeDevice(env, ws.remoteBase, 'case-change');
       await d.sync();
       const id = (await client.statFile(source))?.fileId;
       await d.vault.adapter.rename(source, destination);

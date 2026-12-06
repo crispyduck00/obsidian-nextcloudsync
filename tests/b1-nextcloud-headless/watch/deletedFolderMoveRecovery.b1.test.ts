@@ -71,6 +71,7 @@ describeLive('Recovery of an already deleted folder move against Nextcloud', get
       jest.spyOn(device.client, 'moveTrackedFolder').mockRejectedValueOnce(new NetworkError(403, 'test denial', 'MOVE'));
       await device.sync();
       expect(device.stateDB.getPendingFolderMoves()).toEqual([expect.objectContaining({ issue: 'protected' })]);
+      expect(device.engine.getStatusReport().permissionIssues).toEqual([]);
 
       device.vault.deleteLocalTree('Target');
       device.engine.rememberFolderDeletion('Target');
@@ -84,6 +85,7 @@ describeLive('Recovery of an already deleted folder move against Nextcloud', get
         expect(recorder.requests.length).toBeGreaterThan(0);
         expect(recorder.requests.every(request => request.method === 'PROPFIND')).toBe(true);
         expect(device.engine.getStatusReport().pendingFolderMoves).toEqual([]);
+        expect(device.engine.getStatusReport().permissionIssues).toEqual([]);
         expect(device.engine.getStatusReport().summary?.errorCount).toBe(0);
         expect(device.stateDB.getFile('Keep.md')?.remoteFileId).toBe(keepId);
         await device.engine.flushState();

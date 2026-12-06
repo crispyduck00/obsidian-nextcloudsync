@@ -11,19 +11,23 @@ export async function refreshAccess(client: IWebDAVClient, issue: AccessIssue): 
   return Promise.all([...paths].map(async path => client.probeAccess?.(path)));
 }
 
-export function protectRemoteWrites(client: IWebDAVClient, access: PathAccess): IWebDAVClient {
+export function protectRemoteWrites(
+  client: IWebDAVClient, access: PathAccess,
+  hasPendingRename?: (source: string, destination: string) => boolean,
+): IWebDAVClient {
   client.observeAccess?.(access);
-  const reject = (issue: AccessIssue): never => {
-    access.record(issue);
+  const reject = (issue: AccessIssue, tracked: boolean): never => {
+    // The existing rename queue owns these issues, including recovery when the paths change.
+    if (!tracked) access.record(issue);
     throw new PathAccessError(issue);
   };
   const perform = async <T>(
-    action: AccessAction, path: string, operation: () => Promise<T>, target?: string, directory = false,
+    action: AccessAction, path: string, operation: () => Promise<T>, target?: string, directory = false, tracked = false,
   ): Promise<T> => {
     const denied = access.denial(action, path, target, directory);
-    if (denied) reject(denied);
+    if (denied) reject(denied, tracked);
     if (access.held(path) || (target && access.held(target))) {
-      reject(access.issue(path) ?? { path, action, target, reason: 'refused' });
+      reject(access.issue(path) ?? { path, action, target, reason: 'refused' }, tracked);
     }
     try {
       return await operation();
@@ -31,7 +35,7 @@ export function protectRemoteWrites(client: IWebDAVClient, access: PathAccess): 
       if (!(error instanceof NetworkError) || error.status !== 403) throw error;
       const issue = { path, action, target, reason: 'refused' as const };
       await refreshAccess(client, issue).catch(() => undefined);
-      return reject(access.denial(action, path, target, directory) ?? issue);
+      return reject(access.denial(action, path, target, directory) ?? issue, tracked);
     }
   };
   const writeAction = (path: string, opts?: UploadOptions): AccessAction =>
@@ -55,7 +59,7 @@ export function protectRemoteWrites(client: IWebDAVClient, access: PathAccess): 
       access.forget(path);
     }, undefined, true),
     moveFile: (path, target, etag) =>
-      perform(moveAction(path, target), path, () => client.moveFile(path, target, etag), target),
+      perform(moveAction(path, target), path, () => client.moveFile(path, target, etag), target, false, hasPendingRename?.(path, target)),
     restoreVersion: (version, fileId, target) => target
       ? perform('update', target.path, () => client.restoreVersion(version, fileId, target))
       : client.restoreVersion(version, fileId, target),
@@ -66,7 +70,7 @@ export function protectRemoteWrites(client: IWebDAVClient, access: PathAccess): 
   };
   if (client.moveTrackedFolder) {
     guarded.moveTrackedFolder = (path, target, id, canSend, isExcluded) =>
-      perform(moveAction(path, target), path, () => client.moveTrackedFolder!(path, target, id, canSend, isExcluded), target, true);
+      perform(moveAction(path, target), path, () => client.moveTrackedFolder!(path, target, id, canSend, isExcluded), target, true, true);
   }
   return new Proxy(client, {
     get(target, key, receiver) {

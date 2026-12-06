@@ -317,8 +317,9 @@ export class ReadOnlyVault {
     this.switching.add(view);
     this.preserving.add(view);
     void view.save().then(async () => {
-      if (this.disposed || view.file?.path !== path || !this.access.readOnly(path)) return;
+      if (this.disposed || leaf.view !== view || view.file?.path !== path || !this.access.readOnly(path)) return;
       const state = leaf.getViewState();
+      if (state.type !== 'markdown' || state.state?.file !== path) return;
       await leaf.setViewState({ ...state, state: { ...state.state, mode: 'preview' } });
     }).catch(() => new Notice('The open draft is still in the editor. Save a copy before closing this note.'))
       .finally(() => { this.switching.delete(view); this.preserving.delete(view); });

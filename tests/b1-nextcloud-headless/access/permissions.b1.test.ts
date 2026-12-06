@@ -48,6 +48,43 @@ async function restartWithRc25Index(env: LiveEnv, remoteBase: string, device: De
 describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv => {
   const liveIt = acl && root && mount ? it : it.skip;
 
+  liveIt('keeps a same-stat local edit made while Mirror downloads a read-only Group Folder file', async () => {
+    const ownerEnv = getEnv();
+    const viewerEnv = viewerOf(ownerEnv);
+    const owner = makeClient(ownerEnv, root!);
+    const leaf = `acl-mirror-race-${Date.now()}`;
+    const folder = `${mount}/${leaf}`;
+    const file = folder + '/Note.md';
+    const device = makeDevice(viewerEnv, root!, leaf);
+    const setRights = (...rights: string[]) => run(acl!, [`${leaf}/Note.md`, viewerEnv.username, ...rights]);
+    const download = device.client.downloadFile.bind(device.client);
+    const hook = jest.spyOn(device.client, 'downloadFile');
+    try {
+      await owner.uploadFile(file, textBuf('base'));
+      await device.engine.syncManual({ manual: true, refreshRemote: true });
+      const base = device.stateDB.getFile(file)!;
+      const local = (await device.vault.adapter.stat(file))!;
+      await setRights('-write', '-delete');
+      await owner.uploadFile(file, textBuf('next'));
+      const plan = await device.engine.planRemoteMirror();
+      expect(plan.downloads.some(entry => entry.path === file)).toBe(true);
+
+      hook.mockImplementation(async (path, etag) => {
+        const data = await download(path, etag);
+        if (path === file) await device.vault.adapter.write(file, 'edit', { mtime: local.mtime });
+        return data;
+      });
+      await device.engine.applyRemoteMirror(plan);
+      expect(device.vault.readLocal(file)).toBe('edit');
+      expect(device.stateDB.getFile(file)?.localHash).toBe(base.localHash);
+      expect(decodeBuf(await owner.downloadFile(file))).toBe('next');
+    } finally {
+      hook.mockRestore();
+      await setRights('clear').catch(() => undefined);
+      await owner.deleteCollection(folder).catch(() => undefined);
+    }
+  });
+
   liveIt('refreshes permissions independently of revisions, keeps a draft through restart and handles rights recovery', async () => {
     const ownerEnv = getEnv();
     const peer = requireUser2(ownerEnv);

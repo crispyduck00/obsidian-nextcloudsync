@@ -664,7 +664,10 @@ export class SyncEngine {
     const rebuild = !!read && !!this.client && password !== this.connectedPassword;
     if (!this.client || !this.features || rebuild) {
       const { client: rawClient, features } = await this.opts.webdavFactory.createClient();
-      const client = features.isNextcloud && 'observeAccess' in rawClient ? protectRemoteWrites(rawClient, this.pathAccess) : rawClient;
+      const client = features.isNextcloud && 'observeAccess' in rawClient
+        ? protectRemoteWrites(rawClient, this.pathAccess, (source, destination) => this.pendingFileRenames.list()
+          .some(rename => rename.source === source && rename.destination === destination && rename.scope === this.fileRenameScope()))
+        : rawClient;
       this.client = client;
       client.trackKnownDirectories?.(this.opts.stateDB, path => this.beginDirectoryCreation(client, path));
       if (features.isNextcloud && this.opts.onTeamMountDiscovered) {
@@ -1552,8 +1555,9 @@ export class SyncEngine {
     const scope = this.fileRenameScope();
     return this.activityGate.runExclusive(async () => {
       const { client } = await this.ensureClient();
+      const password = this.connectedPassword;
       const current = () => !this.cancelled && client === this.client && scope === this.fileRenameScope()
-        && !this.opts.isRemoteMirrorOpen?.();
+        && this.hasCurrentClientCredentials(password) && !this.opts.isRemoteMirrorOpen?.();
       if (!current()) throw new Error('The active sync session changed. Open Sync status again.');
       await this.assertLocalVaultAvailable();
       return operation(client, current);

@@ -7,7 +7,7 @@ import { buildMirrorPlan, MirrorPlan, MirrorResult, LocalFileEntry } from '../mi
 import { planStateConvergence, planDirConvergence, leftoverFileState } from './convergence';
 import { remoteIdOf, remoteRevisionChanged, withTrustedChecksum } from '../remoteIdentity';
 import { convergedState } from '../identity/contentIdentity';
-import { LocalAdapter } from '../../data/LocalAdapter';
+import { LocalAdapter, type LocalWriteExpectation } from '../../data/LocalAdapter';
 import { StateDB } from '../../data/StateDB';
 import { IStatusBar } from '../../ui/StatusBarItem';
 import { IWebDAVClient } from '../../network/IWebDAVClient';
@@ -164,10 +164,18 @@ export class MirrorService {
   }
 
   private async keepsPermissionDraft(path: string): Promise<boolean> {
-    if (this.deps.isPermissionHeld?.(path)) return true;
-    if (!this.deps.isReadOnly?.(path) || !await this.deps.localAdapter.stat(path)) return false;
+    return await this.permissionWriteExpectation(path) === 'keep';
+  }
+
+  private async permissionWriteExpectation(path: string): Promise<LocalWriteExpectation | 'keep' | undefined> {
+    if (this.deps.isPermissionHeld?.(path)) return 'keep';
+    if (!this.deps.isReadOnly?.(path)) return undefined;
+    const stat = await this.deps.localAdapter.stat(path);
+    if (!stat) return { stat };
     const base = this.deps.stateDB.getFile(path);
-    return !base || base.isConflicted || await sha256(await this.deps.localAdapter.readBinary(path)) !== base.localHash;
+    if (!base || base.isConflicted) return 'keep';
+    const hash = await sha256(await this.deps.localAdapter.readBinary(path));
+    return hash === base.localHash ? { stat, hash } : 'keep';
   }
 
   // The caller must pass an `ok:true` plan and have aborted any in-flight sync. Local-only files go through
@@ -287,6 +295,10 @@ export class MirrorService {
           const existing = this.deps.stateDB.getFile(remote.path);
           const hash = planned.hash ?? remote.checksum;
           if (!hash) continue;
+          if (this.deps.isReadOnly?.(remote.path)) {
+            const currentHash = await this.deps.localAdapter.readBinary(remote.path).then(sha256).catch(() => undefined);
+            if (currentHash !== hash) continue;
+          }
           this.deps.stateDB.setFile({
             ...convergedState(remote, hash, nowStat, existing),
             localSize: nowStat.size, localMtime: nowStat.mtime, remoteMtime: remote.lastModified,
@@ -366,11 +378,12 @@ export class MirrorService {
     for (const remote of [...rest, ...manifests]) {
       const { remoteId, idType } = remoteIdOf(remote);
       try {
-        if (await this.keepsPermissionDraft(remote.path)) {
+        const expected = await this.permissionWriteExpectation(remote.path);
+        if (expected === 'keep') {
           throw new Error('Local data was kept because Nextcloud access is restricted.');
         }
         const before = summary.downloadedCount;
-        await this.deps.transfer.downloadFile(client, remote, remoteId, idType, summary);
+        await this.deps.transfer.downloadFile(client, remote, remoteId, idType, summary, expected);
         if (summary.downloadedCount > before) result.downloaded++;
       } catch (err) {
         result.errors.push({ path: remote.path, message: (err as Error).message });
