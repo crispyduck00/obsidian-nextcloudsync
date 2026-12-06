@@ -1,5 +1,5 @@
 import { describeLive, requireUser2, type LiveEnv } from '../support/env';
-import { authHeaderOf } from '../support/clientFactory';
+import { authHeaderOf, makeClient } from '../support/clientFactory';
 import { textBuf, decodeBuf } from '../support/helpers';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace } from '../support/isolation';
@@ -27,6 +27,13 @@ async function writableShare(env: LiveEnv, withVersions = false) {
     });
     const json = await response.json() as { ocs: { meta: { statuscode: number }; data: { id: number } } };
     expect(json.ocs.meta.statuscode).toBe(200);
+    // OCS can acknowledge a share before the test recipient can see it over DAV.
+    const recipient = makeClient(peer, ws.name);
+    const visibleBy = Date.now() + 5_000;
+    while (!await recipient.statFile(oldPath)) {
+      if (Date.now() >= visibleBy) throw new Error('The writable test share did not become visible through DAV.');
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
     const device = makeDevice(peer, ws.name, 'pending-file-rename');
     await device.sync();
     expect(device.vault.readLocal(oldPath)).toBe('original\n');

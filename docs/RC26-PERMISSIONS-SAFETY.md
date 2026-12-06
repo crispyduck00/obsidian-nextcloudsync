@@ -35,3 +35,25 @@ The Nextcloud laboratory runs on disposable vaults and accounts. Its full run in
 ## Native acceptance
 
 The environment rejects Electron's Unix socket and lacks the Docker runner and an Android runtime. The native acceptance in the existing separate-vault test plan remains open for Android and desktop. RC25 remains the current manual test version.
+
+## Pre-live retest
+
+The full repeat starts at `67d3c3ffe5311b9fd808aece1a4746ad92dc4f32`. The correction is on the independent permission topic at `1b061c2a145f69f7e2bdcf8deeea5120fa37d824` and on the validation branch at `fb0be8f556cffeea07e4a7589772080023ad92f7`.
+
+With two real Nextcloud accounts, a recipient synced a read-only share, lost access and created a writable private file at the same path. The RC25-style index contained the original file ID and no permission snapshot. On the first refresh the previous implementation took over the new ID and replaced the local copy. The regression test failed on Nextcloud 34.0.6.2 before the correction and passed afterwards.
+
+The permission observer now compares IDs at unconfirmed paths before the first full listing. Normal sync and Mirror hold the path on a mismatch. Independent first-operation checks also exercised Mirror and Watch directly after the upgrade. Watch kept the unsent local edit without sending a PUT, MOVE or DELETE. Checks reuse the existing index and DAV responses. An ordinary same-path replacement can require review during the upgrade. A confirmed writable private path continues to use ordinary reconciliation.
+
+One parallel MOVE test stopped during setup. OCS confirmed creation of the share, while the recipient's initial DAV requests returned HTTP 404. The fixture now waits up to five seconds for read access to the test file and then runs the original sync and MOVE assertions.
+
+| Check | Result |
+| --- | --- |
+| Published baseline, full Nextcloud 35.0.2.2 retest | 372 passed across 76 suites, including the serial Push and shared-write checks. 15 existing skips. |
+| Corrected integration, unit tests | 3,945 passed across 259 suites, with 6 existing skips. Open-handle detection passed. |
+| Corrected independent topic, unit tests | 3,218 passed across 201 suites. The optional settings mockup fixture is absent from the topic checkout. |
+| Corrected integration, Nextcloud 35.0.2.2 | 20 permissions, share safety and real Push cases passed. In the first MOVE, Mirror and fallback run, 77 of 78 passed. All five file-rename cases passed after the fixture correction, giving 98 distinct passing cases across the runs. |
+| Corrected integration, Nextcloud 34.0.6.2 | 18 upgrade, MOVE recovery and vault availability cases passed. The five file-rename cases passed again after the fixture correction. The separate first-operation checks passed for Mirror and Watch. |
+| Corrected integration, Apache DAV | 7 passed. |
+| Build and static checks | Production build, integration test type check, ESLint, secret scan and Git diff check passed. The GitHub Secret scan passed for both source commits. |
+
+The corrected `main.js` SHA-256 is `860d3828382b7eb80e27fef417687df14fd852b99b96f6c3f274a6e95979ed74`. The Nextcloud 35 runs exercised Team Folders 23.0.2, `notify_push` 1.4.2 and disposable test accounts. The renewed B2 and B3 attempts stopped at the Docker prerequisite. Native editor and explorer acceptance remains open in the separate test vault.
