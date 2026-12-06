@@ -28,6 +28,12 @@ export interface AccessSnapshot {
   scope: string;
   nodes: AccessNode[];
   issues: AccessIssue[];
+  rootListed?: boolean;
+}
+
+interface TrackedAccess {
+  id(path: string): string | null | undefined;
+  entries(): readonly AccessNode[];
 }
 
 export interface AccessObserver {
@@ -67,21 +73,29 @@ function denies(node: AccessNode, flag: string): boolean {
     || (node.permissions !== undefined && !node.permissions.includes(flag));
 }
 
+function restrictedNode(node: AccessNode): boolean {
+  return mount(node) || node.protected === true || !!node.restricted || (node.permissions !== undefined
+    && (!node.permissions.includes('G') || !(node.directory ? /[CK]/ : /W/).test(node.permissions)));
+}
+
 export class PathAccess implements AccessObserver {
   private readonly nodes = new Map<string, AccessNode>();
   private readonly issues = new Map<string, AccessIssue>();
+  private rootListed = false;
 
   constructor(
     private readonly scope: string, previous?: AccessSnapshot,
     private readonly changed?: (state: AccessSnapshot) => void,
+    private readonly tracked?: TrackedAccess,
   ) {
     if (previous?.scope !== scope || !Array.isArray(previous.nodes) || !Array.isArray(previous.issues)) return;
     for (const node of previous.nodes) this.nodes.set(node.path, node);
     for (const issue of previous.issues) this.issues.set(issue.path, issue);
+    this.rootListed = previous.rootListed === true;
   }
 
   private publish(): void {
-    this.changed?.({ scope: this.scope, nodes: [...this.nodes.values()], issues: this.pending() });
+    this.changed?.({ scope: this.scope, nodes: [...this.nodes.values()], issues: this.pending(), rootListed: this.rootListed });
   }
 
   observe(nodes: readonly AccessNode[], completeAt?: string): void {
@@ -91,11 +105,16 @@ export class PathAccess implements AccessObserver {
     for (const node of nodes) {
       if (node.fileId) ids.set(node.fileId, (ids.get(node.fileId) ?? 0) + 1);
       const old = this.nodes.get(node.path);
-      if (old?.fileId && this.sensitive(node.path)
-        && ((node.fileId && old.fileId !== node.fileId) || (old.unavailable && !node.fileId))) {
-        changed = this.setMissing(node.path, node.fileId ? 'replaced' : old.unavailable) || changed;
+      const restricted = restrictedNode(node);
+      const priorId = old?.fileId ?? (restricted ? this.tracked?.id(node.path) : undefined);
+      if (priorId && node.fileId && priorId !== node.fileId && (restricted || this.sensitive(node.path))) {
+        if (old?.unavailable !== 'replaced') {
+          this.nodes.set(node.path, { ...(old ?? node), fileId: priorId, unavailable: 'replaced' });
+          changed = true;
+        }
         continue;
       }
+      if (old?.unavailable && !node.fileId) continue;
       const fresh: AccessNode = { ...old, ...node, fileId: node.fileId ?? old?.fileId ?? null, unavailable: undefined };
       if (!old || old.fileId !== fresh.fileId || old.permissions !== fresh.permissions || old.directory !== fresh.directory
         || old.mountRoot !== fresh.mountRoot || old.mountType !== fresh.mountType || old.protected !== fresh.protected
@@ -119,13 +138,22 @@ export class PathAccess implements AccessObserver {
         }
       }
     }
+    if (completeAt === '' && !this.rootListed) {
+      // Older indexes cannot tell a revoked share from a deletion before the first permissions listing.
+      for (const node of this.tracked?.entries() ?? []) {
+        if (node.fileId && !paths.has(node.path) && !this.nodes.has(node.path) && ids.get(node.fileId) !== 1) {
+          this.nodes.set(node.path, { ...node, unavailable: 'missing' });
+        }
+      }
+      this.rootListed = true;
+      changed = true;
+    }
     if (changed) this.publish();
   }
 
   private sensitive(path: string): boolean {
     const node = this.nodes.get(path);
-    if (node?.unavailable || this.issues.has(path)) return true;
-    if (node?.permissions !== undefined && !(node.directory ? /[CK]/ : /W/).test(node.permissions)) return true;
+    if (node?.unavailable || this.issues.has(path) || (node && restrictedNode(node))) return true;
     return this.ancestor(path, entry => mount(entry) || entry.protected === true) !== undefined;
   }
 

@@ -220,6 +220,12 @@ export class SyncEngine {
       if (this.cancelled || scope !== this.fileRenameScope()) return;
       opts.stateDB.setPathAccess?.(snapshot);
       opts.onPathAccessChange?.();
+    }, {
+      id: path => opts.stateDB?.getFile?.(path)?.remoteFileId ?? opts.stateDB?.getDir?.(path)?.remoteFileId,
+      entries: () => [
+        ...(opts.stateDB?.getAllFiles?.() ?? []).map(file => ({ path: file.path, fileId: file.remoteFileId, directory: false })),
+        ...(opts.stateDB?.getAllDirs?.() ?? []).map(dir => ({ path: dir.path, fileId: dir.remoteFileId, directory: true })),
+      ],
     });
     this.localCreations = opts.localCreationGrace
       ?? new LocalCreationGrace(() => (opts.settings.newItemDelaySeconds ?? 0) * 1000);
@@ -462,7 +468,8 @@ export class SyncEngine {
     this.mirror = new MirrorService({
       hasPendingRenames: () => this.pendingFileRenames.list().length > 0 || this.pendingFolderMoves.list().length > 0,
       isPermissionHeld: path => this.pathAccess.held(path),
-      isReadOnly: path => this.pathAccess.readOnly(path),
+      // A file added outside Obsidian may not have a DAV node or a queued error yet.
+      isReadOnly: path => this.pathAccess.denial(this.pathAccess.node(path) ? 'update' : 'create-file', path) !== undefined,
       app: opts.app,
       localAdapter: opts.localAdapter,
       stateDB: opts.stateDB,
@@ -2253,6 +2260,7 @@ export class SyncEngine {
     });
     switch (action) {
       case 'download':
+        if (side.localChanged && this.holdReadOnlyDraft(remote.path, summary)) return true;
         if (!this.deferIfBeingEdited(remote.path, 'download')) {
           await this.downloadFile(remote, side.remoteId, side.idType, summary,
             { stat: localStat, hash: localStat ? side.localHash : undefined });

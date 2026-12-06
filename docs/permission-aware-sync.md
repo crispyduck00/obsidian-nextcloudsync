@@ -16,6 +16,10 @@ A failed write with HTTP 403 triggers a focused access probe. Sync status retain
 
 A missing object from an ACL-enabled mount or revoked share can look like a deletion. The plugin keeps the affected local files and tracking. A confirmed writable Group Folder without advanced permissions can reconcile ordinary removals. The additional check is per affected mount, because asking for its ACL flag on each file incurs server work. Previous local copies remain on the device when access is revoked.
 
+On the first full Nextcloud listing after an upgrade from an index without permissions, the plugin also holds missing tracked paths with known server identities. A deletion before the upgrade and a missing share look the same at that point. A verified move of the original identity can still reconcile. The local copy stays in place if a different share appears at its path. This check uses the existing index and the current listing.
+
+Mirror keeps unuploaded local files in folders that forbid file creation and unsent edits to read-only files. This includes local edits to synchronized community plugin files.
+
 Nextcloud enforces access on the server. Local file-manager changes and add-ons that use the raw filesystem can still change device files. The sync guards preserve device data and prevent the affected path from being uploaded, deleted or reassigned while access is unresolved.
 
 ## Verification
