@@ -47,6 +47,7 @@ async function restartWithRc25Index(env: LiveEnv, remoteBase: string, device: De
 
 describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv => {
   const liveIt = acl && root && mount ? it : it.skip;
+  const personalIt = root ? it : it.skip;
 
   liveIt('keeps a same-stat local edit made while Mirror downloads a read-only Group Folder file', async () => {
     const ownerEnv = getEnv();
@@ -249,6 +250,53 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
       if (shareId) await shares.remove(shareId).catch(() => undefined);
       const original = await owner.statFile(file).catch(() => null);
       if (original?.fileId) await owner.deleteFile(file, original.fileId).catch(() => undefined);
+    }
+  });
+
+  personalIt('keeps the local copy when a revoked share is replaced by a writable file before upgrade', async () => {
+    const ownerEnv = getEnv();
+    const viewerEnv = viewerOf(ownerEnv);
+    const owner = makeClient(ownerEnv, root!);
+    const viewer = makeClient(viewerEnv, root!);
+    const incoming = makeClient(viewerEnv, '');
+    const shares = sharesOf(ownerEnv);
+    const file = 'former-share-' + Date.now() + '.md';
+    let shareId: string | undefined;
+    try {
+      await owner.createVaultRoot();
+      await viewer.createVaultRoot();
+      await owner.uploadFile(file, textBuf('Original shared note\n'));
+      shareId = await shares.add('/' + root! + '/' + file, viewerEnv.username);
+      await incoming.moveFile(file, root! + '/' + file);
+      const device = makeDevice(viewerEnv, root!, file);
+      await device.engine.syncManual({ manual: true, refreshRemote: true });
+      const priorId = device.stateDB.getFile(file)!.remoteFileId!;
+      expect(device.engine.pathAccess.readOnly(file)).toBe(true);
+
+      expect((await shares.remove(shareId)).ok).toBe(true);
+      shareId = undefined;
+      await viewer.uploadFile(file, textBuf('A new private note\n'));
+      const current = await viewer.statFile(file, true);
+      expect(current?.permissions).toContain('W');
+      expect(current?.fileId).not.toBe(priorId);
+
+      const upgraded = await restartWithRc25Index(viewerEnv, root!, device);
+      await upgraded.engine.syncManual({ manual: true, refreshRemote: true });
+      expect(upgraded.vault.readLocal(file)).toBe('Original shared note\n');
+      expect(upgraded.stateDB.getFile(file)?.remoteFileId).toBe(priorId);
+      expect(upgraded.engine.pathAccess.unavailable(file)).toBe(true);
+
+      const plan = await upgraded.engine.planRemoteMirror();
+      expect(plan.downloads.some(entry => entry.path === file)).toBe(false);
+      await upgraded.engine.applyRemoteMirror(plan);
+      expect(upgraded.vault.readLocal(file)).toBe('Original shared note\n');
+      expect(decodeBuf(await viewer.downloadFile(file))).toBe('A new private note\n');
+    } finally {
+      if (shareId) await shares.remove(shareId).catch(() => undefined);
+      const original = await owner.statFile(file).catch(() => null);
+      if (original?.fileId) await owner.deleteFile(file, original.fileId).catch(() => undefined);
+      const replacement = await viewer.statFile(file).catch(() => null);
+      if (replacement?.fileId) await viewer.deleteFile(file, replacement.fileId).catch(() => undefined);
     }
   });
 

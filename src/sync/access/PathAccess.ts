@@ -105,9 +105,10 @@ export class PathAccess implements AccessObserver {
     for (const node of nodes) {
       if (node.fileId) ids.set(node.fileId, (ids.get(node.fileId) ?? 0) + 1);
       const old = this.nodes.get(node.path);
-      const restricted = restrictedNode(node);
-      const priorId = old?.fileId ?? (restricted ? this.tracked?.id(node.path) : undefined);
-      if (priorId && node.fileId && priorId !== node.fileId && (restricted || this.sensitive(node.path))) {
+      // Before the first full listing, a legacy identity can belong to a revoked share.
+      const checkIdentity = restrictedNode(node) || (!this.rootListed && !old?.fileId);
+      const priorId = old?.fileId ?? (checkIdentity ? this.tracked?.id(node.path) : undefined);
+      if (priorId && node.fileId && priorId !== node.fileId && (checkIdentity || this.sensitive(node.path))) {
         if (old?.unavailable !== 'replaced') {
           this.nodes.set(node.path, { ...(old ?? node), fileId: priorId, unavailable: 'replaced' });
           changed = true;
