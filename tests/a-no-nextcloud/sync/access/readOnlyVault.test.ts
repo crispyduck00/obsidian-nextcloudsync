@@ -93,6 +93,60 @@ describe('Obsidian access guards', () => {
     } finally { guards.destroy(); }
   });
 
+  it('preflights the entire explorer selection before bulk delete or cut/paste', async () => {
+    const { app, vault, file, sibling, folder } = host();
+    Object.assign(file, { name: 'Read.md' });
+    Object.assign(sibling, { name: 'Edit.md' });
+    Object.assign(vault, { getAbstractFileByPath: (path: string) => path === file.path ? file : sibling });
+    const deleteSelected = jest.fn((_event: Event) => undefined);
+    const paste = jest.fn(async (_event: Event) => {});
+    let selected = [sibling, file];
+    const tree = {
+      handleDeleteSelectedItems: deleteSelected,
+      getSelectedItems: () => selected.map(item => ({ file: item })),
+      focusedItem: { file: folder },
+    };
+    Object.assign(folder, { path: 'Destination' });
+    const explorer = {
+      tree, handlePaste: paste,
+      containerEl: { addEventListener: jest.fn(), removeEventListener: jest.fn(), querySelectorAll: () => [] },
+    };
+    Object.assign(app.workspace, { getLeavesOfType: (type: string) => type === 'file-explorer' ? [{ view: explorer }] : [] });
+    const observer = globalThis.MutationObserver;
+    globalThis.MutationObserver = jest.fn(() => ({ observe: jest.fn(), disconnect: jest.fn() })) as unknown as typeof MutationObserver;
+    let frame!: FrameRequestCallback;
+    window.requestAnimationFrame = callback => { frame = callback; return 1; };
+    const access = new PathAccess('vault');
+    access.observe([
+      { path: file.path, fileId: 'read', directory: false, permissions: 'G' },
+      { path: sibling.path, fileId: 'edit', directory: false, permissions: 'GWDNV' },
+      { path: folder.path, fileId: 'destination', directory: true, permissions: 'GCK' },
+    ]);
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    const pasteEvent = () => Object.assign(new Event('paste', { cancelable: true }), {
+      clipboardData: { getData: () => JSON.stringify({ operation: 'cut', paths: selected.map(item => item.path) }) },
+    });
+    try {
+      frame(0);
+      const deleteEvent = new Event('keydown', { cancelable: true });
+      tree.handleDeleteSelectedItems(deleteEvent);
+      expect(deleteEvent.defaultPrevented).toBe(true);
+      expect(deleteSelected).not.toHaveBeenCalled();
+      const cut = pasteEvent();
+      await explorer.handlePaste(cut);
+      expect(cut.defaultPrevented).toBe(true);
+      expect(paste).not.toHaveBeenCalled();
+      selected = [sibling];
+      tree.handleDeleteSelectedItems(new Event('keydown'));
+      await explorer.handlePaste(pasteEvent());
+      expect(deleteSelected).toHaveBeenCalledTimes(1);
+      expect(paste).toHaveBeenCalledTimes(1);
+    } finally {
+      guards.destroy();
+      globalThis.MutationObserver = observer;
+    }
+  });
+
   it.each([
     { disk: 'Last saved', outcome: 'preview', kept: 'Open draft', saved: 'Open draft' },
     { disk: 'Concurrent local edit', outcome: 'source', kept: 'Concurrent local edit', saved: 'Last saved' },

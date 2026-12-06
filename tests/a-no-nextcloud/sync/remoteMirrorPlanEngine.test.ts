@@ -38,8 +38,18 @@ function makeEngine(over: {
   };
   const localAdapter = {
     listVaultFiles: () => localFiles.map((f) => ({ path: f.path, size: f.content.byteLength, mtime: 0 })),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
-    stat: jest.fn(async () => null),
+    list: jest.fn(async (parent: string) => {
+      const prefix = parent ? `${parent}/` : '';
+      const entries = [...byPath.keys()].filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length));
+      return {
+        files: entries.filter(name => !name.includes('/')).map(name => prefix + name),
+        folders: [...new Set(entries.filter(name => name.includes('/')).map(name => prefix + name.split('/')[0]))],
+      };
+    }),
+    stat: jest.fn(async (p: string) => {
+      const content = byPath.get(p);
+      return content ? { size: content.byteLength, mtime: 0 } : null;
+    }),
     readBinary: jest.fn(async (p: string) => {
       const c = byPath.get(p);
       return (c ? c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength) : new ArrayBuffer(0)) as ArrayBuffer;
@@ -59,6 +69,16 @@ function makeEngine(over: {
 }
 
 describe('[SPEC:MIR-1] SyncEngine.planRemoteMirror — connects on demand', () => {
+  it('omits a local-only draft under a read-only Nextcloud folder from mirror deletions', async () => {
+    const content = new TextEncoder().encode('New draft entered outside Obsidian');
+    const path = 'School/Local.md';
+    const { engine } = makeEngine({ localFiles: [{ path, content }] });
+    engine.pathAccess.observe([{ path: 'School', fileId: 'folder', directory: true, permissions: 'G' }]);
+    const plan = await engine.planRemoteMirror();
+    expect(plan.ok).toBe(true);
+    expect(plan.deleteFiles).not.toContain(path);
+  });
+
   it('connects via ensureClient (does not require a prior sync) and classifies the remote', async () => {
     const getFiles = jest.fn(async () => [remote('a.md', 'ha'), remote('b.md', 'hb')]);
     const { engine, createClient } = makeEngine({ getFiles });

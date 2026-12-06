@@ -58,6 +58,17 @@ describe('effective Nextcloud access', () => {
     expect(access.readOnly(child.path)).toBe(true);
   });
 
+  it('holds a new share that replaces a previously writable private file at the same path', () => {
+    const access = new PathAccess('vault');
+    const original = node('Note.md', 'GWDNV');
+    access.observe([original], '');
+    access.observe([node(original.path, 'SG', { fileId: 'incoming-share', mountRoot: true })], '');
+    expect(access.unavailable(original.path)).toBe(true);
+    expect(access.node(original.path)?.fileId).toBe(original.fileId);
+    access.observe([original], '');
+    expect(access.held(original.path)).toBe(false);
+  });
+
   it('allows a verified move and ordinary private deletion to reconcile', () => {
     const access = new PathAccess('vault');
     const mount = node('Team', 'GMCK', { directory: true, mountRoot: true });
@@ -66,6 +77,32 @@ describe('effective Nextcloud access', () => {
     access.observe([mount, { ...moved, path: 'Team/New.md' }], '');
     expect(access.held(moved.path)).toBe(false);
     expect(access.held('Private.md')).toBe(false);
+  });
+
+  it('holds missing RC25 files only on the first complete vault listing', () => {
+    const missing = node('Missing share.md');
+    const moved = node('Old name.md');
+    const normal = node('Visible.md', 'GWDNV');
+    const entries = jest.fn(() => [missing, moved, normal]);
+    const tracked = { id: () => undefined, entries };
+    let saved: AccessSnapshot | undefined;
+    const access = new PathAccess('vault', undefined, snapshot => { saved = snapshot; }, tracked);
+
+    access.observe([normal], 'Folder');
+    expect(entries).not.toHaveBeenCalled();
+    access.observe([normal, { ...moved, path: 'New name.md' }], '');
+    expect(access.unavailablePaths()).toEqual([missing.path]);
+    expect(access.held(moved.path)).toBe(false);
+
+    const restarted = new PathAccess('vault', saved, undefined, tracked);
+    restarted.observe([{ ...missing, fileId: 'replacement', permissions: 'GW' }], '');
+    expect(restarted.node(missing.path)?.fileId).toBe(missing.fileId);
+    expect(restarted.held(missing.path)).toBe(true);
+    expect(restarted.held(normal.path)).toBe(false);
+    restarted.observe([{ ...missing, permissions: 'G' }], '');
+    expect(restarted.unavailablePaths()).toEqual([]);
+    expect(restarted.readOnly(missing.path)).toBe(true);
+    expect(entries).toHaveBeenCalledTimes(1);
   });
 
   it('keeps pending changes across restarts, scoped to the account', () => {
@@ -103,6 +140,50 @@ describe('effective Nextcloud access', () => {
     expect(put).toHaveBeenCalledTimes(1);
     expect(probe).toHaveBeenCalledTimes(1);
     expect(access.pending()).toHaveLength(1);
+  });
+
+  it('probes the source and destination folder after a MOVE is refused', async () => {
+    const access = new PathAccess('vault');
+    const path = 'Quick.md';
+    const target = 'School/Quick.md';
+    const source = node(path, 'GWVND');
+    const folder = node('School', 'GCK', { directory: true });
+    access.observe([source, folder]);
+    const moveFile = jest.fn().mockRejectedValue(new NetworkError(403, 'Not permitted', 'MOVE'));
+    const probeAccess = jest.fn(async (p: string) => {
+      const current = p === path ? source : { ...folder, permissions: 'G' };
+      access.observe([current]);
+      return current;
+    });
+    const client = protectRemoteWrites({ moveFile, probeAccess } as unknown as IWebDAVClient, access);
+    await expect(client.moveFile(path, target)).rejects.toMatchObject({
+      issue: { action: 'move', path, target, blockedBy: 'School', reason: 'read-only' },
+    });
+    await expect(client.moveFile(path, target)).rejects.toThrow();
+    expect(probeAccess.mock.calls).toEqual([[path], ['School']]);
+    expect(moveFile).toHaveBeenCalledTimes(1);
+    expect(access.held(target)).toBe(true);
+  });
+
+  it.each(['chunked upload', 'versions restore'])('parks a 403 from %s until the file access is checked', async kind => {
+    const access = new PathAccess('vault');
+    const path = 'School/Note.md';
+    const initial = node(path, 'GW');
+    access.observe([initial]);
+    const write = jest.fn().mockRejectedValue(new NetworkError(403, 'Not permitted', 'MOVE'));
+    const probeAccess = jest.fn(async () => {
+      const current = { ...initial, permissions: 'G' };
+      access.observe([current]);
+      return current;
+    });
+    const client = protectRemoteWrites({ uploadChunked: write, restoreVersion: write, probeAccess } as unknown as IWebDAVClient, access);
+    const tryWrite = () => kind === 'chunked upload'
+      ? client.uploadChunked(path, new ArrayBuffer(2), 1, { ifMatchEtag: 'old' })
+      : client.restoreVersion({ versionId: 'old', href: 'old', lastModified: 0, size: 2 }, path, { path, etag: 'current' });
+    await expect(tryWrite()).rejects.toMatchObject({ issue: { path, action: 'update', reason: 'read-only' } });
+    await expect(tryWrite()).rejects.toThrow();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(probeAccess.mock.calls).toEqual([[path]]);
   });
 
   it.each([401, 412, 423, 507])('keeps HTTP %i in its existing error path', async status => {
