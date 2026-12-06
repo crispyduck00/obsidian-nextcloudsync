@@ -48,6 +48,7 @@ Matching `oc:fileid` with a different path -> rename confirmed (reflected as MOV
 
 ### §4.4 Performance optimisation
 - The **stat signature** (mtime + size) is persisted and used for the "unchanged" fast path. Size alone is insufficient (there is a time-window hash fallback). `mtime` is kept separately from the signature. Backward-compatible migration exists.
+- **Sync now** reads a fresh server listing and verifies local content for tracked files present on both sides, up to 20 MiB and within the configured file-size limit. An external copy can replace a file while preserving its size and timestamp. The content check feeds the regular reconciliation, so equal bytes cause no transfer.
 - The initial sync reuses a single scan and compares sizes first. **Files larger than 20 MB (`MAX_HASH_SIZE`, a hard-coded constant in `src/util/limits.ts`, not a setting) skip the local pre-hash** (the hash is computed lazily at upload time).
 - If the server SHA-256 matches the baseline, no re-hash is needed (except for just-uploaded files).
 - The state store uses compact serialisation, debounced flush and a remote-id index for O(1) lookup.
@@ -109,7 +110,7 @@ Whichever row of either table applies, **§5.3a is applied first**: content that
 
 | Place | Proof | Extra I/O |
 |---|---|---|
-| `processRemoteFile` (before the transfer branches) | The server checksum equals the local hash and the sizes agree | None. A file whose stat signature is unchanged is not read; its `base.localHash` is taken as the current hash. This also converges, without reading, a file whose `remoteId` changed from an ETag to a SHA-256 because the server began to report checksums |
+| `processRemoteFile` (before the transfer branches) | The server checksum equals the local hash and the sizes agree | None. The stat-signature fast path reuses `base.localHash`. Sync now verifies the local hash within the limits in §4.4. This also converges a file whose `remoteId` changed from an ETag to a SHA-256 because the server began to report checksums |
 | `handleConflict` (first step, after the size-limit check) | The checksum matches. When the server has no checksum and the sizes agree, the remote body is fetched and compared byte for byte | One local read. One GET only for a non-Markdown file on a server without checksums (Markdown and auto-merge files already fetch the body, which is reused afterwards) |
 | `downloadFile` (before the write) | The fetched body equals the local body byte for byte | One local read, only when the local file exists and the sizes agree |
 

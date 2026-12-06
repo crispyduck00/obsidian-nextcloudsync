@@ -80,7 +80,7 @@ import { sha256 } from '../util/hash';
 import { FIXED, chunkThresholdMB } from '../util/fixedSyncConfig';
 import { FileLogger } from '../util/FileLogger';
 import {
-  isCellularBlocked, MAX_HASH_SIZE,
+  isCellularBlocked, isOverFileSizeLimit, MAX_HASH_SIZE,
   MAX_INFLIGHT_BYTES_DESKTOP, MAX_INFLIGHT_BYTES_MOBILE, effectiveMassDeleteLimit,
 } from '../util/limits';
 import { createLimiter, ByteSemaphore } from '../util/ConcurrencyLimiter';
@@ -815,7 +815,7 @@ export class SyncEngine {
     return !read || (password !== null && read() === password);
   }
 
-  async syncManual(opts: { manual?: boolean; refreshRemote?: boolean } = {}): Promise<void> {
+  async syncManual(opts: { manual?: boolean; refreshRemote?: boolean; verifyLocalContent?: boolean } = {}): Promise<void> {
     await this.syncManualWithResult(opts);
   }
 
@@ -827,7 +827,7 @@ export class SyncEngine {
   }
 
   private async syncManualWithResult(
-    opts: { manual?: boolean; refreshRemote?: boolean } = {},
+    opts: { manual?: boolean; refreshRemote?: boolean; verifyLocalContent?: boolean } = {},
     onManualResolution?: () => void,
   ): Promise<boolean> {
     if (opts.manual !== true && this.opts.isInitialSyncPending?.()) {
@@ -858,8 +858,10 @@ export class SyncEngine {
     this.cancelled = false;
     // Full sync is exclusive with watch/lightweight operations. Existing lightweight work may
     // finish first; once this writer is queued, later lightweight work waits behind it.
+    const verifyLocalContent = opts.verifyLocalContent === true;
+    const refreshRemote = verifyLocalContent || opts.refreshRemote === true;
     let manuallyHeld = false;
-    const run = this.activityGate.runExclusive(() => this.runSyncSession(opts.manual === true, opts.refreshRemote === true, () => {
+    const run = this.activityGate.runExclusive(() => this.runSyncSession(opts.manual === true, refreshRemote, verifyLocalContent, () => {
       manuallyHeld = true;
       onManualResolution?.();
     }));
@@ -880,7 +882,9 @@ export class SyncEngine {
     return completed;
   }
 
-  private async runSyncSession(manual: boolean, refreshRemote: boolean, onManualResolution?: () => void): Promise<boolean> {
+  private async runSyncSession(
+    manual: boolean, refreshRemote: boolean, verifyLocalContent: boolean, onManualResolution?: () => void,
+  ): Promise<boolean> {
     // Created before the try so catch/finally can reference them even if the first step fails.
     const summary = this.initSummary();
     this.journal.beginRun(summary.startedAt);
@@ -915,7 +919,7 @@ export class SyncEngine {
       if (isFirstSync) {
         await this.initialSync(summary);
       } else {
-        await this.incrementalSync(summary, refreshRemote);
+        await this.incrementalSync(summary, refreshRemote, verifyLocalContent);
       }
       if (this.deferredRemoteThisRun) this.opts.stateDB.setSyncToken(null);
       completed = !this.cancelled;
@@ -1701,7 +1705,7 @@ export class SyncEngine {
     client.requireExistingVaultRoot(true);
   }
 
-  private async incrementalSync(summary: SyncSessionSummary, refreshRemote: boolean): Promise<void> {
+  private async incrementalSync(summary: SyncSessionSummary, refreshRemote: boolean, verifyLocalContent = false): Promise<void> {
     const client = this.client!;
     const rootListingGeneration = this.opts.stateDB.getRootListingGeneration();
     const pushScope = this.pushScopeKey();
@@ -1830,8 +1834,11 @@ export class SyncEngine {
     await this.runFileBatch(
       [...rest, ...manifests],
       (r) => r.path,
-      (r) => r.size,
-      async (r) => { await this.processFileWithRetry(r, summary); this.tickProgress(); },
+      (r) => {
+        const localSize = verifyLocalContent ? this.opts.stateDB.getFile(r.path)?.localSize ?? 0 : 0;
+        return Math.max(r.size, Math.min(localSize, MAX_HASH_SIZE));
+      },
+      async (r) => { await this.processFileWithRetry(r, summary, verifyLocalContent); this.tickProgress(); },
       true,
     );
 
@@ -1906,10 +1913,10 @@ export class SyncEngine {
     return inferred;
   }
 
-  private async processFileWithRetry(remote: RemoteFileInfo, summary: SyncSessionSummary): Promise<void> {
+  private async processFileWithRetry(remote: RemoteFileInfo, summary: SyncSessionSummary, verifyLocalContent = false): Promise<void> {
     if (this.deferRemotePath(remote.path) || this.isRenameHeld(remote.path)) return;
     try {
-      await this.processRemoteFile(remote, summary);
+      await this.processRemoteFile(remote, summary, verifyLocalContent);
     } catch (err) {
       if (err instanceof NetworkError) {
         console.warn(`[SyncEngine] Error syncing ${remote.path}, queuing retry:`, err);
@@ -1974,7 +1981,7 @@ export class SyncEngine {
     await Promise.all(tasks);
   }
 
-  private async processRemoteFile(info: RemoteFileInfo, summary: SyncSessionSummary): Promise<void> {
+  private async processRemoteFile(info: RemoteFileInfo, summary: SyncSessionSummary, verifyLocalContent = false): Promise<void> {
     const base = this.opts.stateDB.getFile(info.path);
     const remote = withTrustedChecksum(info, base, this.features?.isNextcloud);
     const localStat = await this.opts.localAdapter.stat(remote.path);
@@ -1985,9 +1992,10 @@ export class SyncEngine {
     let localHash = base?.localHash ?? '';
 
     if (localStat && base) {
-      // Skip reading/hashing while the post-write stat signature still matches; unlike on-disk mtime, it is valid on mobile
-      // (docs/plan.md §4).
-      if (base.checkAfterFolderMove || !this.isLocallyUnchanged(base, localStat)) {
+      // An external copy can replace a file with different bytes at the same size and mtime.
+      const verify = verifyLocalContent && localStat.size <= MAX_HASH_SIZE
+        && !isOverFileSizeLimit(localStat.size, this.opts.settings.maxFileSizeMB);
+      if (base.checkAfterFolderMove || verify || !this.isLocallyUnchanged(base, localStat)) {
         localHash = await hashLocalFile(this.opts.localAdapter, this.opts.stateDB, remote.path, localStat, base);
         localChanged = localHash !== base.localHash;
       }
