@@ -93,6 +93,23 @@ describe('Obsidian access guards', () => {
     } finally { guards.destroy(); }
   });
 
+  it.each(['Team/Renamed.md', 'Elsewhere/Edit.md'])('allows a raw Vault rename without rewriting protected backlinks (%s)', async target => {
+    const { app, vault, sibling, file } = host();
+    app.metadataCache.resolvedLinks = { [file.path]: { [sibling.path]: 1 } };
+    const access = new PathAccess('vault');
+    access.observe([
+      { path: file.path, fileId: 'read', directory: false, permissions: 'G' },
+      { path: sibling.path, fileId: 'edit', directory: false, permissions: 'GWDNV' },
+      { path: 'Elsewhere', fileId: 'folder', directory: true, permissions: 'GCK' },
+    ]);
+    const nativeRename = vault.rename;
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    try {
+      await expect(vault.rename(sibling, target)).resolves.toBeUndefined();
+      expect(nativeRename).toHaveBeenCalledWith(sibling, target);
+    } finally { guards.destroy(); }
+  });
+
   it('lets a new account use its own rights when another plugin has wrapped a guarded method', async () => {
     const { app, vault, file } = host();
     const original = vault.modify;

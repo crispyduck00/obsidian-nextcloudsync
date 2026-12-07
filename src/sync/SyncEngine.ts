@@ -127,6 +127,7 @@ export class SyncEngine {
   private resolvingPermissions = false;
   // Set by requestStop(): workers stop pulling new work, while the run's finally block still saves state.
   private cancelled = false;
+  private observingMirrorAccess = false;
   // Lets abortAndWait() await a running sync's wind-down (including its final state save) before a reset.
   private currentRun: Promise<void> | null = null;
   private readonly journal: SyncJournal;
@@ -173,7 +174,8 @@ export class SyncEngine {
   constructor(private readonly opts: SyncEngineOptions) {
     const scope = this.fileRenameScope();
     this.pathAccess = new PathAccess(scope, opts.stateDB?.getPathAccess?.(scope), snapshot => {
-      if (this.cancelled || scope !== this.fileRenameScope()) return;
+      if (scope !== this.fileRenameScope() || (this.cancelled
+        && (!this.observingMirrorAccess || !this.hasCurrentClientCredentials(this.connectedPassword)))) return;
       opts.stateDB.setPathAccess?.(snapshot);
       opts.onPathAccessChange?.();
     }, {
@@ -698,6 +700,7 @@ export class SyncEngine {
   // Phase 1 of termination: signal workers to stop pulling work; the run's finally block still persists state.
   requestStop(): void {
     this.cancelled = true;
+    this.observingMirrorAccess = false;
   }
 
   // Waits for the run's final state save so a following reset cannot interleave with it. Never throws.
@@ -718,14 +721,26 @@ export class SyncEngine {
   // Read-only. The listing is a real PROPFIND (no root-ETag short-circuit); on failure the plan is ok:false so nothing is
   // deleted. The mass-delete limit is deliberately not consulted: the user declared the remote authoritative (docs/spec.md §14).
   planRemoteMirror(onPhase?: (label: string) => void): Promise<MirrorPlan> {
-    return this.mirror.planRemoteMirror(onPhase);
+    return this.withMirrorAccess(() => this.mirror.planRemoteMirror(onPhase));
+  }
+
+  private async withMirrorAccess<T>(operation: () => Promise<T>): Promise<T> {
+    // Mirror reads permissions while ordinary sync is paused. A later stop also cancels this observation.
+    this.observingMirrorAccess = true;
+    try { return await operation(); }
+    finally { this.observingMirrorAccess = false; }
+  }
+
+  private hasCurrentClientCredentials(password: string | null): boolean {
+    const read = this.opts.readAppPassword;
+    return !read || (password !== null && read() === password);
   }
 
   // Uses the already-resolved client: apply always follows a plan, and planRemoteMirror is what connects.
   applyRemoteMirror(
     plan: MirrorPlan, onProgress?: (done: number, total: number) => void,
   ): Promise<MirrorResult> {
-    return this.mirror.applyRemoteMirror(this.client!, plan, onProgress);
+    return this.withMirrorAccess(() => this.mirror.applyRemoteMirror(this.client!, plan, onProgress));
   }
 
   getLastSessionSummary(): SyncSessionSummary | null {
@@ -829,9 +844,8 @@ export class SyncEngine {
       const hash = before ? await sha256(await this.opts.localAdapter.readBinary(path)) : undefined;
       const expectedId = this.pathAccess.node(path)?.fileId ?? this.opts.stateDB.getFile(path)?.remoteFileId;
       const canWrite = () => current() && !this.pathAccess.unavailable(path) && !this.opts.isBeingEdited?.(path);
-      const remote = await client.statFile(path, true);
-      if (!canWrite()) throw new Error('The path is being edited or its access changed. The draft was kept.');
-      if (!expectedId && !remote && action === 'create-file') {
+      if (!expectedId && action === 'create-file') {
+        if (await client.remoteExists(path)) throw new Error('Nextcloud could not confirm the path is available. The local draft was kept.');
         const file = this.opts.app.vault.getFileByPath(path);
         if (!file || hash === undefined || hash !== await sha256(await this.opts.localAdapter.readBinary(path)) || !canWrite()) {
           throw new Error('The local draft changed. Review it before moving it to the trash.');
@@ -840,6 +854,8 @@ export class SyncEngine {
         this.opts.localAdapter.ignore(path);
         await this.opts.app.vault.adapter.trashLocal(path);
       } else {
+        const remote = await client.statFile(path, true);
+        if (!canWrite()) throw new Error('The path is being edited or its access changed. The draft was kept.');
         if (!expectedId || remote?.fileId !== expectedId || !remote.etag || !remote.permissions?.includes('G')) {
           throw new Error('Nextcloud did not confirm the original file. The draft was kept.');
         }
