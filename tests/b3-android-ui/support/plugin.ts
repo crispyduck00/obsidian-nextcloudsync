@@ -33,6 +33,16 @@ export async function seedConnection(
   );
 }
 
+export async function establishInitialSync(): Promise<void> {
+  await browser.executeObsidian(async ({ app }) => {
+    const engine = (app as any).plugins.plugins['nextcloud-sync'].syncEngine;
+    await engine.syncManual({ manual: true });
+    if (engine.opts.stateDB.isInitialSyncPending() || engine.getLastSessionSummary()?.errorCount !== 0) {
+      throw new Error('The initial manual sync did not finish successfully.');
+    }
+  });
+}
+
 // Turns "the file never arrived" into a reason. Returns a marker instead of throwing when the log is absent.
 export async function pluginLogTail(lines = 40): Promise<string> {
   try {
