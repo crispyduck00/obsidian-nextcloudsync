@@ -47,7 +47,7 @@ function harness(token = false) {
     processFileWithRetry(): Promise<void>;
     processRemoteDeletion(path: string, summary: SyncSessionSummary): Promise<void>;
     isSystemExcluded(path: string): boolean;
-    ensureClient(): Promise<void>;
+    ensureClient(): Promise<{ client: typeof client; features: { isNextcloud: boolean } }>;
     invalidateRootEtagOnScopeChange(): void;
     persistAfterSession(): Promise<void>;
     drainWatchPending(): Promise<void>;
@@ -109,7 +109,7 @@ it('prepares the plugin scope before checking paths and before applying token de
 it('does not drain queued watch edits after a public sync stops for manual naming repair', async () => {
   const h = harness();
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
-  jest.spyOn(h.inner, 'ensureClient').mockResolvedValue(undefined);
+  jest.spyOn(h.inner, 'ensureClient').mockResolvedValue({ client: h.client, features: { isNextcloud: true } });
   jest.spyOn(h.inner, 'invalidateRootEtagOnScopeChange').mockImplementation(() => undefined);
   jest.spyOn(h.inner, 'persistAfterSession').mockResolvedValue(undefined);
   jest.spyOn(h.inner, 'incrementalSync').mockImplementation(async () => {
