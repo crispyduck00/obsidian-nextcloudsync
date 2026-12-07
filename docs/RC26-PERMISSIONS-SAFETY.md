@@ -1,5 +1,11 @@
 # RC26 permission safety follow-up
 
+## Package and branch status
+
+[`Fast-Nextcloud-Sync-0.2.0-rc.25-Testpaket.zip`](RC25-VALIDATION.md#manual-package) is the manual package for the regular sync line at `integration/all-topics`. The RC26 labels below identify validation runs that combine this baseline with the experimental `features/permission-aware-read-only` topic. The permissions topic remains an independent patch on upstream 1.0.18. A fix applicable to RC25 belongs on the regular sync line through its owning topic after reproduction on RC25.
+
+The native permission scenarios use controlled test vaults. Compatibility with the exact installed versions and settings of Folder Notes, Advanced Rename and Delete Handler, Filename Heading Sync, and Update modified date still needs a separate trial. A rename can cause follow-up writes from add-ons listening to vault events, including when a caller uses the direct Vault API. A trial should check protected notes and their writable neighbors for changes to paths, links, folder notes, attachments, headings and delayed frontmatter writes. The validation branch can stay unmerged while this design is evaluated.
+
 This pass starts from the published recheck at `54531a1dfad2921e07ec887d40b13fb6a0564667`. The independent permission topic advances to `6deb8ed659806f25a361380eaa92f8f0e65bcdb3` on upstream 1.0.18. The integration at `0eee89058372bb19d8078adb142e18fa943f4b4a` combines it with the existing guarded download writer and persistent MOVE recovery.
 
 ## Reproduced defects
