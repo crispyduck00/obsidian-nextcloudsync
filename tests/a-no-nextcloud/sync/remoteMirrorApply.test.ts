@@ -25,6 +25,8 @@ const fstate = (path: string, hash: string): FileState => ({
 const remote = (path: string, checksum: string): RemoteFileInfo => ({
   path, fileId: null, checksum, etag: null, size: 1, lastModified: 0,
 });
+let fixtureHash: string;
+beforeAll(async () => { fixtureHash = await sha256(new ArrayBuffer(1)); });
 
 type DirRecord = { path: string; remoteFileId: string | null };
 
@@ -70,7 +72,7 @@ function makeEngine(opts: {
       folders: [...present].filter(p => p.slice(0, p.lastIndexOf('/') < 0 ? 0 : p.lastIndexOf('/')) === folder && !opts.localFiles.includes(p)),
     }),
     listVaultFiles: () => opts.localFiles.filter(p => present.has(p)).map(path => ({ path, size: 1, mtime: 0 })),
-    readBinary: jest.fn(async () => new ArrayBuffer(0)),
+    readBinary: jest.fn(async () => new ArrayBuffer(1)),
   };
   const vault = {
     adapter,
@@ -132,7 +134,7 @@ describe('[SPEC:MIR-3] SyncEngine.applyRemoteMirror — convergence & breaker by
       deleteFiles: ['gone1.md', 'gone2.md'],
       skipCount: 1,
       skipped: [{ path: 'keep.md', size: 1, mtime: 0 }],
-      remoteFiles: [remote('keep.md', 'h')],
+      remoteFiles: [remote('keep.md', fixtureHash)],
     }));
     expect(trashFile).toHaveBeenCalledTimes(2);
     expect(result.deleted).toBe(2);
@@ -150,7 +152,7 @@ describe('[SPEC:MIR-3] SyncEngine.applyRemoteMirror — convergence & breaker by
     await engine.applyRemoteMirror(plan({
       skipCount: 1,
       skipped: [{ path: 'a.md', size: 1, mtime: 0 }],
-      remoteFiles: [remote('a.md', 'ha')],
+      remoteFiles: [remote('a.md', fixtureHash)],
     }));
     // a.md remains tracked (unchanged); stale.md (not on remote) is dropped → StateDB == remote.
     expect([...store.keys()].sort()).toEqual(['a.md']);
@@ -169,7 +171,7 @@ describe('[SPEC:MIR-3] SyncEngine.applyRemoteMirror — convergence & breaker by
       deleteFiles.push(`del${i}.md`);
     }
     for (let i = 0; i < 10; i++) tracked.push(fstate(`keep${i}.md`, `k${i}`));
-    const remoteFiles = Array.from({ length: 10 }, (_, i) => remote(`keep${i}.md`, `k${i}`));
+    const remoteFiles = Array.from({ length: 10 }, (_, i) => remote(`keep${i}.md`, fixtureHash));
     const { engine, store, trashFile } = makeEngine({ tracked, localFiles });
 
     const skipped = Array.from({ length: 10 }, (_, i) => ({ path: `keep${i}.md`, size: 1, mtime: 0 }));
@@ -289,7 +291,7 @@ describe('[SPEC:MIR-5] applyRemoteMirror — a skipped file changed since the pl
   const skippedPlan = () => plan({
     skipCount: 1,
     skipped: [{ path: 'a.md', size: 1, mtime: 0 }],
-    remoteFiles: [{ ...remote('a.md', 'remote-hash'), etag: 'current' }],
+    remoteFiles: [{ ...remote('a.md', fixtureHash), etag: 'current' }],
   });
 
   it('[SPEC:MIR-5] leaves the tracked state untouched when the current stat differs', async () => {
@@ -303,13 +305,13 @@ describe('[SPEC:MIR-5] applyRemoteMirror — a skipped file changed since the pl
   it('preserves ETag identity when a previous download proved a read-only revision', async () => {
     const { engine, store } = makeEngine({ tracked: [], localFiles: ['a.md'] });
     await engine.applyRemoteMirror(plan({
-      skipCount: 1, skipped: [{ path: 'a.md', hash: 'actual-bytes', size: 1, mtime: 0 }],
+      skipCount: 1, skipped: [{ path: 'a.md', hash: fixtureHash, size: 1, mtime: 0 }],
       remoteFiles: [{ ...remote('a.md', ''), etag: 'current', checksum: null }],
     }));
-    expect(store.get('a.md')).toMatchObject({ localHash: 'actual-bytes', remoteId: 'current', idType: 'etag', remoteEtag: 'current' });
+    expect(store.get('a.md')).toMatchObject({ localHash: fixtureHash, remoteId: 'current', idType: 'etag', remoteEtag: 'current' });
   });
 
-  it('[SPEC:MIR-5] records the file as converged when the current stat matches the plan', async () => {
+  it('[SPEC:MIR-5] records the file as converged when the current stat and bytes match the plan', async () => {
     const stat = jest.fn(async () => ({ size: 1, mtime: 0 }));
     const { engine, store } = makeEngine({
       tracked: [fstate('a.md', 'old-local')], localFiles: ['a.md'], stat,
@@ -318,6 +320,15 @@ describe('[SPEC:MIR-5] applyRemoteMirror — a skipped file changed since the pl
     const a = store.get('a.md')!;
     expect(a.localHash).toBe(a.remoteId);
     expect(a.remoteEtag).toBe('current');
+  });
+
+  it('clears only the cached local signature when the preview match cannot be read', async () => {
+    const before = { ...fstate('a.md', 'old-local'), localMtime: 0, localSize: 1 };
+    const { engine, store, adapter } = makeEngine({ tracked: [before], localFiles: ['a.md'] });
+    adapter.readBinary.mockRejectedValueOnce(new Error('read failed'));
+    const result = await engine.applyRemoteMirror(skippedPlan());
+    expect(result).toMatchObject({ downloaded: 0, deleted: 0 });
+    expect(store.get('a.md')).toEqual({ ...before, localMtime: undefined, localSize: undefined });
   });
 });
 
@@ -409,12 +420,9 @@ describe('[SPEC:MDF-2] applyRemoteMirror — a failed deletion is reported and n
 });
 
 describe('[SPEC:MDF-3] applyRemoteMirror — what is left behind stays tracked', () => {
-  let EMPTY_HASH = '';
-  beforeAll(async () => { EMPTY_HASH = await sha256(new ArrayBuffer(0)); });
-
   const expectLeftover = (f: FileState | undefined, remoteFileId: string | null) => {
     expect(f).toEqual(expect.objectContaining({
-      path: 'b.md', localHash: EMPTY_HASH, remoteId: EMPTY_HASH, idType: 'sha256', size: 1,
+      path: 'b.md', localHash: fixtureHash, remoteId: fixtureHash, idType: 'sha256', size: 1,
       remoteFileId, isConflicted: false,
     }));
   };

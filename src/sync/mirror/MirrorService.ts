@@ -19,7 +19,7 @@ import { TransferService } from '../transfer/TransferService';
 import { DeletionService } from '../deletion/DeletionService';
 import { LocalScanner } from '../scan/LocalScanner';
 import { RemoteListingSource } from '../scan/RemoteListingSource';
-import { withLocalSignature } from '../../data/localSignature';
+import { invalidateLocalSignature, withLocalSignature } from '../../data/localSignature';
 import { FileLogger } from '../../util/FileLogger';
 import { sha256 } from '../../util/hash';
 import { assertTrackedParentReadable, replacedRemoteFolders } from '../directory/RemoteFolderGuard';
@@ -261,16 +261,17 @@ export class MirrorService {
         const plannedByPath = new Map(plan.skipped.map((s) => [s.path, s] as const));
         // Record the compared bytes and their remote revision for files that did not need a download.
         for (const remote of toTrack) {
-          // A file that changed after the plan was built must not be marked converged: the next sync decides.
           const planned = plannedByPath.get(remote.path);
           const nowStat = await this.deps.localAdapter.stat(remote.path);
-          if (!planned || !nowStat || nowStat.size !== planned.size || nowStat.mtime !== planned.mtime) {
+          const hash = planned?.hash ?? remote.checksum;
+          // A local replacement can retain the size and mtime from the preview.
+          if (!planned || !nowStat || nowStat.size !== planned.size || nowStat.mtime !== planned.mtime
+              || !hash || await this.readLocalHash(remote.path) !== hash) {
+            invalidateLocalSignature(this.deps.stateDB, remote.path);
             void this.deps.logger?.log(`mirror: ${remote.path} changed locally since the plan — left for the next sync`);
             continue;
           }
           const existing = this.deps.stateDB.getFile(remote.path);
-          const hash = planned.hash ?? remote.checksum;
-          if (!hash) continue;
           this.deps.stateDB.setFile({
             ...convergedState(remote, hash, nowStat, existing),
             localSize: nowStat.size, localMtime: nowStat.mtime, remoteMtime: remote.lastModified,
@@ -336,6 +337,14 @@ export class MirrorService {
   private async assertLocalPathIdentity(localPaths: Iterable<string>, remotePaths: Iterable<string>, kind: 'file' | 'folder' = 'file'): Promise<void> {
     const included = (paths: Iterable<string>): string[] => [...paths].filter(path => !this.deps.isSystemExcluded(path));
     await assertUnambiguousLocalPaths(this.deps.localAdapter, included(localPaths), included(remotePaths), kind);
+  }
+
+  private async readLocalHash(path: string): Promise<string | null> {
+    try {
+      return await sha256(await this.deps.localAdapter.readBinary(path));
+    } catch {
+      return null;
+    }
   }
 
   // Remote wins: forced overwrite, not a 3-way merge. Excluded paths (unlisted plugins, data.json of a plugin

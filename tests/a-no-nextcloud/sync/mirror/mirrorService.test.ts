@@ -18,6 +18,7 @@ import { MirrorPlan } from '../../../../src/sync/mirrorPlan';
 import { FileState, RemoteFileInfo, SyncSessionSummary } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { CERT_TRUST_FAQ_TITLE, withCertTrustGuidance } from '../../../../src/network/certTrust';
+import { sha256 } from '../../../../src/util/hash';
 
 const remote = (path: string, over: Partial<RemoteFileInfo> = {}): RemoteFileInfo => ({
   path, fileId: `fid-${path}`, checksum: null, etag: '"e"', size: 10, lastModified: 1000, ...over,
@@ -239,7 +240,7 @@ describe('MirrorService.applyRemoteMirror — converging the state DB', () => {
     // Skipped = content already matched, so downloadFile never ran and never recorded it.
     const { mirror, client, calls } = build();
     await mirror.applyRemoteMirror(client, plan({
-      skipCount: 1, downloads: [], remoteFiles: [remote('same.md', { checksum: 'abc' })],
+      skipCount: 1, downloads: [], remoteFiles: [remote('same.md', { checksum: await sha256(new ArrayBuffer(10)) })],
       skipped: [{ path: 'same.md', size: 10, mtime: 1000 }],
     }));
     expect(calls.setFile).toEqual(['same.md']);
@@ -265,7 +266,7 @@ describe('MirrorService.applyRemoteMirror — converging the state DB', () => {
       [fstate('.obsidian/workspace.json')],
     );
     await mirror.applyRemoteMirror(client, plan({
-      remoteFiles: [remote('.obsidian/other.json'), remote('a.md', { checksum: 'abc' })],
+      remoteFiles: [remote('.obsidian/other.json'), remote('a.md', { checksum: await sha256(new ArrayBuffer(10)) })],
       skipped: [{ path: 'a.md', size: 10, mtime: 1000 }],
     }));
     expect(calls.deleteFile).toEqual([]);            // not dropped
