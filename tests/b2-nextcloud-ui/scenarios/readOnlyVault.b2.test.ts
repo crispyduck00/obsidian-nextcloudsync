@@ -211,9 +211,17 @@ describe('read-only Nextcloud paths in Obsidian', () => {
           const summary = engine.getLastSessionSummary();
           const initial = engine.opts.stateDB.isInitialSyncPending();
           const exists = await vault.adapter.exists(path);
+          const basic = btoa(String.fromCharCode(...new TextEncoder().encode(`${auth.username}:${auth.password}`)));
+          const secrets = [auth.password, encodeURIComponent(auth.password), JSON.stringify(auth.password).slice(1, -1), secret, basic];
+          const sanitize = (value: string) => secrets.filter(Boolean).reduce((text, item) => text.replaceAll(item, '[redacted]'), value)
+            .replace(/\bBasic\s+[A-Za-z0-9+/=]+/gi, 'Basic [redacted]').slice(0, 400);
+          const detail = (summary?.errors ?? []).slice(0, 3).map((error: { path: string; message: string }) => ({
+            path: sanitize(error.path ?? ''), message: sanitize(error.message ?? ''),
+          }));
           throw new Error(`The recipient could not sync the shared note. Sync summary present: ${!!summary}. `
             + `Downloaded: ${summary?.downloadedCount ?? 0}. Errors: ${summary?.errorCount ?? 0}. `
-            + `Initial sync pending: ${initial}. Network blocked: ${!engine.canRunWatchSync()}. On disk: ${exists}.`);
+            + `Initial sync pending: ${initial}. Network blocked: ${!engine.canRunWatchSync()}. On disk: ${exists}. `
+            + `Details: ${JSON.stringify(detail)}.`);
         }
         const leaf = app.workspace.getLeaf(false);
         await leaf.openFile(file, { state: { mode: 'source' } });

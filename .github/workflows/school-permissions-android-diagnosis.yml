@@ -1,0 +1,31 @@
+name: Diagnose the School share on Android
+on:
+  push:
+    branches: [validation/school-permissions-android-diagnosis]
+permissions:
+  contents: read
+jobs:
+  school-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Load the test runner's Android prerequisites
+        run: |
+          if ! grep -qw binder /proc/filesystems; then sudo modprobe binder_linux; fi
+          sudo apparmor_parser -r tests/docker/redroid/apparmor.profile
+      - name: Run the School share scenarios
+        run: |
+          mkdir -p specs
+          cp tests/b2-nextcloud-ui/scenarios/readOnlyVault.b2.test.ts tests/b3-android-ui/scenarios/readOnlyVault.b3.test.ts
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('wdio.android.conf.mts')
+          content = p.read_text()
+          old = './tests/b3-android-ui/scenarios/**/*.b3.test.ts'
+          assert content.count(old) == 1
+          p.write_text(content.replace(old, './tests/b3-android-ui/scenarios/readOnlyVault.b3.test.ts'))
+          PY
+          bash tests/docker/run.sh b3
