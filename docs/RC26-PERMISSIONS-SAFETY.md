@@ -57,3 +57,42 @@ One parallel MOVE test stopped during setup. OCS confirmed creation of the share
 | Build and static checks | Production build, integration test type check, ESLint, secret scan and Git diff check passed. The GitHub Secret scan passed for both source commits. |
 
 The corrected `main.js` SHA-256 is `860d3828382b7eb80e27fef417687df14fd852b99b96f6c3f274a6e95979ed74`. The Nextcloud 35 runs exercised Team Folders 23.0.2, `notify_push` 1.4.2 and disposable test accounts. The renewed B2 and B3 attempts stopped at the Docker prerequisite. Native editor and explorer acceptance remains open in the separate test vault.
+
+## Compatibility audit against RC25
+
+The comparison uses RC25 `ab50e473619f57a74723dc218c7e2158edc126fd`, the published RC26 validation tree `5768082f0b528a2c0333ba0af122f07d1a00e61c` and the corrected integration `a3bcd0b49c77722abdf70a80dece84b9e708c149`. The fixes are on the independent permission topic at `2eca26216b095e176b220e56352f14979001763b`.
+
+| Reproduced case | Fix and regression coverage |
+| --- | --- |
+| A writable note has a backlink from a read-only note. The raw `Vault.rename` call rejected the permitted rename and move. | Scope the backlink check to `FileManager.renameFile` and the relevant explorer actions. Both APIs still check source and destination permissions. Unit tests cover same-folder rename, a move and a protected link rewrite. |
+| A server directory appears at the same path as a blocked local draft. The file-only lookup returned no file, and trashing removed the local draft. | Use the existing DAV existence check for the local-only draft action. A visible file, a directory or a failed check keeps the draft. The directory regression reproduced the local removal on a real Nextcloud 34 share. |
+| The host pauses normal sync before opening Mirror. The new rights were available in memory, while the saved index and UI kept the previous permissions. | Accept permission observations only during the explicit Mirror phase under the active credentials. A later stop closes that phase. Tests cover publication, a subsequent stop, credential change and an ACL change between preview and apply, followed by a reload of the stored rights. |
+
+A parallel folder MOVE case reached a newly granted share before it appeared in the recipient's DAV tree. The first read returned 404 before the foreign-lock assertion. The file and folder MOVE fixtures now share a bounded read-only readiness check. The test still asserts the original lock, pending paths, unlock and server identity.
+
+| Regular workflow | Observed impact |
+| --- | --- |
+| Unchanged automatic sync | One root `PROPFIND` in both versions in the unchanged two-note Nextcloud 34 fixture. Cache hits keep using the root ETag. |
+| Sync now and configured startup | Sync now made one root request and two recursive listings in both versions. RC26 uses that fresh listing at configured startup to detect changed permissions, including with the same ETag. The metadata travels with the listing. |
+| Watch and Push | Single-file operations use their existing DAV reads with permissions included. A Nextcloud 403 can trigger a targeted access check. The existing background pause remains active during Mirror. |
+| Create, edit, rename, move and delete | Writable paths continue to use normal sync. The mount root, missing rights and protected link updates can block the affected action. A missing object under an ACL-enabled mount or an unconfirmed replacement from a legacy index can keep its local copy for review. |
+| Mirror | In the unchanged fixture, RC25 applied after one root probe. RC26 also performed one recursive permissions listing before local changes. This catches rights changes during the confirmation. |
+| Plain WebDAV | Apache DAV covers the non-Nextcloud path. The permission observer is attached to the Nextcloud client. |
+
+The request comparison used the same Nextcloud 34 server, two identical private notes and separate disposable test folders.
+
+The first native Android run passed the permissions scenario and timed out on three Watch and foreground-sync assertions. The two test files seeded credentials into a fresh vault. Both RC25 and RC26 require an explicit first sync before those automatic triggers can operate. The RC25 control reproduced all three timeouts with the original fixtures. The fixture follow-up at `21cc98840d763c2897eb8dc4f31e113a64a3d922` performs and verifies that first sync in setup. The events under test drive the subsequent creation, edit and foreground sync. The native validation runners prepare the ignored `specs/` directory expected by the existing Docker entry point. [RC25 control](https://github.com/crispyduck00/obsidian-nextcloudsync/actions/runs/47763303206)
+
+| Test run | Result |
+| --- | --- |
+| RC25 and corrected RC26, unit tests | RC25 had 3,913 passes. Corrected RC26 had 3,950. All 3,919 RC25 case instances had the same outcome, including six existing skips. |
+| Independent permission topic | 3,222 unit tests passed with the unavailable settings mockup fixture excluded. |
+| Published RC26 baseline, full Nextcloud 35.0.2.2 retest | 372 passed, with 15 existing skips and one failure during test-share setup. |
+| Corrected RC26, Nextcloud 35.0.2.2 | All 45 targeted permission, Mirror, MOVE, unchanged-ETag and fallback cases passed. Another 15 passed for actual WebSocket Push, parallel writes, manual content verification and chunked upload, with two existing chunked-upload skips. The foreign child-lock case passed with the corrected setup. |
+| Corrected RC26, Nextcloud 34.0.6.2 | 16 focused cases passed, including the draft collision, legacy share replacement and lock recovery. The separate request comparison passed on both versions. |
+| Corrected RC26, Apache WebDAV | Seven passed. |
+| Native Obsidian Desktop | 35 tests passed across 13 specifications on Linux, including the Reading view, retained editor draft, protected file actions and writable sibling. [GitHub Actions run](https://github.com/crispyduck00/obsidian-nextcloudsync/actions/runs/47761811081) |
+| Native Obsidian on Android 13 | All 40 tests passed across 14 specifications, including the permissions scenario, Watch creation and edit, foreground sync and cooldown. [GitHub Actions run](https://github.com/crispyduck00/obsidian-nextcloudsync/actions/runs/47763510385) |
+| Build and static checks | Build, integration test type check, ESLint, diff and secret scans passed. The candidate `main.js` SHA-256 is `e8c17688b46a6d7261efd17094a944fb813c5b52d23d6fb466a7c0956d176be7`. |
+
+The native permissions scenarios seed known rights and exercise Obsidian's editor and file APIs. The Nextcloud 35 scenarios verify the live server permissions and rights transitions with two accounts.
