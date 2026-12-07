@@ -14,11 +14,12 @@ jobs:
           persist-credentials: false
       - name: Load the test runner's Android prerequisites
         run: |
-          if ! rg -qw binder /proc/filesystems; then
+          if ! grep -qw binder /proc/filesystems; then
             sudo modprobe binder_linux
           fi
           sudo apparmor_parser -r tests/docker/redroid/apparmor.profile
       - name: Run existing Android checks and the permissions scenario
         run: |
+          mkdir -p specs
           cp tests/b2-nextcloud-ui/scenarios/readOnlyVault.b2.test.ts tests/b3-android-ui/scenarios/readOnlyVault.b3.test.ts
           bash tests/docker/run.sh b3
