@@ -3,7 +3,7 @@ import { describeLive, requireUser2 } from '../support/env';
 import { makeDevice, restartDevice, type Device } from '../support/engineDevice';
 import { decodeBuf, textBuf } from '../support/helpers';
 import { cleanupWorkspace } from '../support/isolation';
-import { shareWithUser } from '../support/share';
+import { shareWithUser, waitForSharedFile } from '../support/share';
 import { setupWorkspace } from '../support/workspace';
 
 async function moveLocally(device: Device, source: string, destination: string): Promise<void> {
@@ -249,6 +249,7 @@ describeLive('Persistent folder moves against Nextcloud', getEnv => {
       await writer.uploadFile(original, textBuf('locked child'));
       const originalId = (await writer.statFile(original))!.fileId!;
       await shareWithUser(env, ws.remoteBase, peer.username);
+      await waitForSharedFile(peer, ws.name, original);
       const device = makeDevice(peer, ws.name, 'folder-lock');
       await device.sync();
       token = await writer.lockFile(original);

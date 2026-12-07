@@ -81,6 +81,7 @@ export class FakeVault {
       },
       async exists(p: string): Promise<boolean> { return store.has(p) || self.folderExists(p); },
       async remove(p: string): Promise<void> { store.delete(p); explicitFolders.delete(p); },
+      async trashLocal(p: string): Promise<void> { trashed.add(p); store.delete(p); },
       async rename(from: string, to: string): Promise<void> {
         const e = store.get(from);
         if (e) { addAncestors(to); store.set(to, e); store.delete(from); }
@@ -138,6 +139,12 @@ export class FakeVault {
         if (store.has(p)) return mkFile(p);
         if (self.folderExists(p)) return mkFolder(p);
         return null;
+      },
+      getFileByPath(p: string): TFile | null { return store.has(p) ? mkFile(p) : null; },
+      async createBinary(p: string, data: ArrayBuffer): Promise<TFile> {
+        if (store.has(p) || self.folderExists(p)) throw new Error('Already exists: ' + p);
+        await self.adapter.writeBinary(p, data);
+        return mkFile(p);
       },
       async trash(file: TFile): Promise<void> { trashed.add(file.path); store.delete(file.path); },
     } as unknown as Vault;

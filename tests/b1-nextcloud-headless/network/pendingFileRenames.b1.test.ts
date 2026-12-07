@@ -4,6 +4,7 @@ import { textBuf, decodeBuf } from '../support/helpers';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace } from '../support/isolation';
 import { makeDevice, restartDevice } from '../support/engineDevice';
+import { waitForSharedFile } from '../support/share';
 import { NetworkError } from '../../../src/types';
 
 const oldPath = 'Old.md';
@@ -27,6 +28,7 @@ async function writableShare(env: LiveEnv, withVersions = false) {
     });
     const json = await response.json() as { ocs: { meta: { statuscode: number }; data: { id: number } } };
     expect(json.ocs.meta.statuscode).toBe(200);
+    await waitForSharedFile(peer, ws.name, oldPath);
     const device = makeDevice(peer, ws.name, 'pending-file-rename');
     await device.sync();
     expect(device.vault.readLocal(oldPath)).toBe('original\n');
@@ -116,6 +118,27 @@ describeLive('Persistent file renames on Nextcloud', getEnv => {
     } finally {
       await cleanupWorkspace(owner, ws);
     }
+  });
+
+  it('lets a refused MOVE be cancelled by returning the local file to its original path', async () => {
+    const { owner, ws, device: d } = await writableShare(getEnv());
+    try {
+      const originalId = (await owner.statFile(oldPath))?.fileId;
+      const move = jest.spyOn(d.client, 'moveFile').mockRejectedValueOnce(new NetworkError(403, 'test denial', 'MOVE'));
+      await d.vault.adapter.rename(oldPath, newPath);
+      d.engine.rememberFileRename(oldPath, newPath);
+      await d.sync();
+      expect(d.engine.getStatusReport().pendingFileRenames).toEqual([expect.objectContaining({ issue: 'denied' })]);
+      expect(d.engine.getStatusReport().permissionIssues).toEqual([]);
+
+      await d.vault.adapter.rename(newPath, oldPath);
+      d.engine.rememberFileRename(newPath, oldPath);
+      await d.sync();
+      expect(move).toHaveBeenCalledTimes(1);
+      expect(d.engine.getStatusReport().pendingFileRenames).toEqual([]);
+      expect((await owner.statFile(oldPath))?.fileId).toBe(originalId);
+      expect(await owner.statFile(newPath)).toBeNull();
+    } finally { await cleanupWorkspace(owner, ws); }
   });
 
   it('recovers a completed MOVE after a lost response and a restart', async () => {

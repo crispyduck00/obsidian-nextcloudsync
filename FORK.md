@@ -245,20 +245,9 @@ feature, not an additional fix or release requirement for this candidate.
 
 ### Permission-aware read-only shares and folders
 
-A separate future feature should understand effective read/write permissions in ordinary shares,
-Group / Team Folders and nested ACL boundaries, including changes between writable and read-only
-access. Readable content should continue to sync while known read-only scope avoids inappropriate
-automatic PUT, MOVE and DELETE attempts and clearly explains the restriction in Obsidian.
-
-Nextcloud remains authoritative. UI guidance must not assume that the sync plugin can prevent
-other plugins from creating local files. Unexpected local drafts must be retained and surfaced;
-permission revocation or a hidden mount must not become deletion, private-folder recreation or
-an endless retry loop. Test read/write transitions, offline changes, restart, multiple users,
-Push/fallback and mixed-permission subtrees before implementing this as an independent topic.
-
-Both read-only support and conflict copies are deferred and must remain separate features.
-Existing server-side permission enforcement and draft-preserving 403/safety holds are already
-part of the current protection, but they are not a complete read-only editing workflow.
+The independent permission-aware topic is in validation for the next Fast Nextcloud Sync candidate.
+It reads effective Nextcloud permissions, protects mount roots and retains blocked local drafts.
+[Permission-aware sync](docs/permission-aware-sync.md) describes the behavior and test coverage.
 
 Other future work may include further Android UI refinement and continued use of Nextcloud-native capabilities where they improve latency or transparency without weakening correctness.
 

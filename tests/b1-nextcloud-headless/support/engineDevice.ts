@@ -42,6 +42,7 @@ export function makeDevice(
   } = {},
   vault: FakeVault = new FakeVault(), creationTimeSupport: CreationTimeSupport = 'settable',
   readAppPassword: AppPasswordReader = () => env.appPassword,
+  preloadedState?: StateDB,
 ): Device {
   vault.seedFolder(PLUGIN_DIR);
   const settings: DavSyncSettings = {
@@ -52,7 +53,7 @@ export function makeDevice(
     ...over,
   };
   const localAdapter = new LocalAdapter(vault.adapter, vault.vault, undefined, async () => creationTimeSupport);
-  const stateDB = new StateDB(vault.adapter, PLUGIN_DIR, deviceId);
+  const stateDB = preloadedState ?? new StateDB(vault.adapter, PLUGIN_DIR, deviceId);
   // Per-device merge base store wired as in production, so b1 runs the real 3-way merge with a true base.
   const baseStore = new MergeBaseStore(vault.adapter, PLUGIN_DIR, deviceId);
   // Clean-side snapshot store wired as in production, so b1 exercises force-resolution recovery across devices.
@@ -88,8 +89,10 @@ export function makeDevice(
 export async function restartDevice(
   env: LiveEnv, remoteBase: string, d: Device, over: Partial<DavSyncSettings> = {},
 ): Promise<Device> {
-  const next = makeDevice(env, remoteBase, d.settings.deviceId, { ...over, recordActivity: !!d.historyStore }, d.vault);
-  await next.stateDB.load();
+  const stateDB = new StateDB(d.vault.adapter, PLUGIN_DIR, d.settings.deviceId);
+  await stateDB.load();
+  const next = makeDevice(env, remoteBase, d.settings.deviceId, { ...over, recordActivity: !!d.historyStore }, d.vault,
+    undefined, undefined, stateDB);
   await next.baseStore.load();
   await next.cleanSideStore.load();
   await next.historyStore?.load();

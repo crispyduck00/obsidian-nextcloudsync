@@ -146,6 +146,22 @@ async function buildWorld(input: WorldInput) {
 // The order in which the code files of `p` were written (data.json is not code).
 const codeWriteOrder = (writes: string[]): string[] => writes.filter(p => codePaths.includes(p));
 
+it('keeps a local plugin draft when a newer remote bundle is read-only', async () => {
+  const path = PDIR + '/main.js';
+  const { engine, stateDB, sync, vault, writes } = await buildWorld({
+    local: CODE.map(name => entryOf(name, '1.0.0', OLD_MTIME)),
+    remote: CODE.map(name => entryOf(name, '2.0.0', NEW_MTIME)),
+    incremental: true, trackLocal: true,
+  });
+  vault.set(path, { body: 'Local draft', mtime: NEW_MTIME });
+  engine.pathAccess.observe([{ path, fileId: `fid-${path}`, directory: false, permissions: 'G' }]);
+  await sync();
+  expect(writes).not.toContain(path);
+  expect(vault.get(path)?.body).toBe('Local draft');
+  expect(engine.pathAccess.issue(path)).toMatchObject({ action: 'update', reason: 'read-only' });
+  expect(stateDB.getFile(path)?.localHash).toBe(await sha256(toBuf(bodyOf('main.js', '1.0.0'))));
+});
+
 beforeEach(() => {
   (globalThis as { navigator?: unknown }).navigator ??= {};
 });

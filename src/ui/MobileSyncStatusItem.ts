@@ -23,6 +23,7 @@ export class MobileSyncStatusItem implements IStatusBar {
   private status: SyncStatus = 'idle';
   private conflictCount = 0;
   private errorCount = 0;
+  private permissionIssueCount = 0;
   private lastSyncTime: number | null = null;
   private realtimeState: MobileRealtimeState = 'inactive';
   private networkAvailable = true;
@@ -71,6 +72,11 @@ export class MobileSyncStatusItem implements IStatusBar {
 
   setErrorCount(count: number): void {
     this.errorCount = count;
+    this.render();
+  }
+
+  setPermissionIssueCount(count: number): void {
+    this.permissionIssueCount = count;
     this.render();
   }
 
@@ -134,7 +140,7 @@ export class MobileSyncStatusItem implements IStatusBar {
 
     const syncing = this.status === 'syncing';
     const conflicted = !syncing && (this.status === 'conflict' || this.conflictCount > 0);
-    const errored = !syncing && !conflicted && (this.status === 'error' || this.errorCount > 0);
+    const errored = !syncing && !conflicted && (this.status === 'error' || this.errorCount > 0 || this.permissionIssueCount > 0);
     const networkBlocked = !syncing && !conflicted && !errored && !this.networkAvailable;
 
     const icon = syncing
@@ -172,7 +178,7 @@ export class MobileSyncStatusItem implements IStatusBar {
     let syncText = 'Nextcloud Sync';
     if (syncing) syncText = 'Nextcloud Sync: syncing';
     else if (conflicted) syncText = `Nextcloud Sync: ${this.conflictCount || 1} conflict(s)`;
-    else if (errored) syncText = `Nextcloud Sync: ${this.errorCount || 1} error(s)`;
+    else if (errored) syncText = `Nextcloud Sync: ${Math.max(this.errorCount, this.permissionIssueCount, 1)} error(s)`;
     else if (networkBlocked) syncText = 'Nextcloud Sync: waiting for an allowed network';
     else if (this.lastSyncTime) {
       syncText = `Nextcloud Sync: last synced ${new Date(this.lastSyncTime).toLocaleTimeString()}`;

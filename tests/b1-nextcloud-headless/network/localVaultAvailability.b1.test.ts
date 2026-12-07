@@ -10,7 +10,7 @@ describeLive('Local vault availability before remote deletion', getEnv => {
     const { ws, client } = await setupWorkspace(env);
     try {
       await client.uploadFile('Root.md', textBuf('synced before losing access'));
-      const d = makeDevice(env, ws.name, 'unavailable-local-root');
+      const d = makeDevice(env, ws.remoteBase, 'unavailable-local-root');
       await d.sync();
       expect(d.vault.readLocal('Root.md')).toBe('synced before losing access');
       const localStat = jest.spyOn(d.vault.adapter, 'stat').mockResolvedValue(null);

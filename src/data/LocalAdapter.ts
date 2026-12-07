@@ -119,13 +119,21 @@ export class LocalAdapter {
     timer: number; deletion: boolean; onExpire?: (isCurrent: () => boolean) => Promise<void>;
   }>();
   private creationTimeSupportPromise: Promise<CreationTimeSupport> | undefined = undefined;
+  private readonly modify?: Vault['modify'];
+  private readonly modifyBinary?: Vault['modifyBinary'];
+  private readonly process?: Vault['process'];
 
   constructor(
     private readonly adapter: DataAdapter,
     private readonly vault?: Vault,
     private readonly workspace?: Workspace,
     private readonly creationTimeSupportSource?: CreationTimeSupportSource,
-  ) {}
+  ) {
+    // Sync's guarded incoming writes use Obsidian's native methods before the UI policy is installed.
+    this.modify = vault?.modify?.bind(vault);
+    this.modifyBinary = vault?.modifyBinary?.bind(vault);
+    this.process = vault?.process?.bind(vault);
+  }
 
   /** Memoized result of the platform probe (docs/spec.md §9.7). Never rejects: a failing source yields 'untrusted'. */
   creationTimeSupport(): Promise<CreationTimeSupport> {
@@ -270,7 +278,7 @@ export class LocalAdapter {
     const openFile = this.findOpenTFile(targetPath);
     if (openFile && !expected) {
       this.ignore(targetPath);
-      await this.vault!.modify(openFile, content, ...writeOptionsArgs(mtime, effCtime));
+      await this.modify!(openFile, content, ...writeOptionsArgs(mtime, effCtime));
     } else if (!(expected && await this.processTextFile(openFile, targetPath, content, expected, mtime, effCtime))) {
       await this.stageWrite(targetPath, tmp => this.adapter.write(tmp, content, ...writeOptionsArgs(mtime, effCtime)),
         expected, expected ? utf8ByteLength(content) : undefined);
@@ -295,7 +303,7 @@ export class LocalAdapter {
       if (expected) throw Object.assign(new Error(`Close all previews of ${targetPath} and run Sync now to safely update this binary file.`),
         { requiresManualResolution: true });
       this.ignore(targetPath);
-      await this.vault!.modifyBinary(openFile, data, ...writeOptionsArgs(mtime, effCtime));
+      await this.modifyBinary!(openFile, data, ...writeOptionsArgs(mtime, effCtime));
       const written = expected ? await this.adapter.stat(targetPath) : null;
       await this.correctTunneling(targetPath, effCtime);
       return written ?? undefined;
@@ -380,7 +388,7 @@ export class LocalAdapter {
         writing = true;
         return incoming;
       };
-      if (file) await this.vault!.process(file, replace, ...writeOptionsArgs(mtime, ctime));
+      if (file) await this.process!(file, replace, ...writeOptionsArgs(mtime, ctime));
       else await this.adapter.process(path, replace, ...writeOptionsArgs(mtime, ctime));
       await this.verifyWrite(path, utf8ByteLength(incoming));
       completed = true;

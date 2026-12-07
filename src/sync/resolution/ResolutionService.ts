@@ -5,6 +5,7 @@
 import { Notice } from 'obsidian';
 import { RemoteFileInfo, RemoteCompareResult } from '../../types';
 import { LocalAdapter } from '../../data/LocalAdapter';
+import type { LocalWriteExpectation } from '../../data/LocalAdapter';
 import { StateDB } from '../../data/StateDB';
 import { CleanSideStore } from '../../data/CleanSideStore';
 import { SyncHistoryStore } from '../../data/SyncHistoryStore';
@@ -177,8 +178,11 @@ export class ResolutionService {
 
   // atomicWriteBinary registers an ignore so the modify watcher does not echo the write back as an upload.
   // Rejects on failure, leaving local unchanged when the download fails before any write.
-  async pullRemoteToLocal(client: IWebDAVClient, path: string): Promise<void> {
-    const remote = await this.fetchRemoteInfo(client, path);
+  async pullRemoteToLocal(client: IWebDAVClient, path: string, guarded?: {
+    remote: RemoteFileInfo;
+    local: LocalWriteExpectation;
+  }): Promise<void> {
+    const remote = guarded?.remote ?? await this.fetchRemoteInfo(client, path);
     if (!remote) throw new Error(`Remote file not found: ${path}`);
 
     // Refuse an oversized remote (OOM risk), leaving local file and StateDB untouched (docs/spec.md §9.4).
@@ -187,11 +191,17 @@ export class ResolutionService {
       throw new Error(`File too large to download (${sizeMB.toFixed(1)} MB > ${this.deps.maxFileSizeMB()} MB): ${path}`);
     }
 
-    const remoteData = await client.downloadFile(path);
+    const remoteData = await client.downloadFile(path, guarded ? remote.etag ?? undefined : undefined);
+    if (guarded) {
+      const current = await client.statFile(path, true);
+      if (!current?.fileId || current.fileId !== remote.fileId || current.etag !== remote.etag) {
+        throw new Error('The Nextcloud file changed during the download. The local draft was kept.');
+      }
+    }
     const writeMtime = this.deps.localWrite.mtimeFor(path, remote.lastModified || undefined);
     const before = await this.deps.localAdapter.stat(path);
     await this.deps.localAdapter.atomicWriteBinary(
-      path, remoteData, writeMtime, writeCreationTimeMs(before?.ctime, remote.creationTime), { stat: before },
+      path, remoteData, writeMtime, writeCreationTimeMs(before?.ctime, remote.creationTime), guarded?.local ?? { stat: before },
     );
     this.deps.localWrite.written(path);
 

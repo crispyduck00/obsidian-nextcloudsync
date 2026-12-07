@@ -1,0 +1,123 @@
+import { LocalAdapter } from '../../../../src/data/LocalAdapter';
+import { StateDB } from '../../../../src/data/StateDB';
+import { SyncEngine } from '../../../../src/sync/SyncEngine';
+import { DEFAULT_SETTINGS, type RemoteFileInfo } from '../../../../src/types';
+import { sha256 } from '../../../../src/util/hash';
+import { FakeVault } from '../../../b1-nextcloud-headless/support/fakeVault';
+
+const path = 'Team/Note.md';
+const pluginDir = '.obsidian/plugins/nextcloud-sync';
+const bytes = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer;
+
+async function fixture() {
+  const vault = new FakeVault();
+  vault.seedFolder(pluginDir);
+  vault.seedLocal(path, 'base');
+  const localAdapter = new LocalAdapter(vault.adapter, vault.vault);
+  const stateDB = new StateDB(vault.adapter, pluginDir, 'device');
+  const localHash = await sha256(bytes('base'));
+  stateDB.setFile({
+    path, localHash, remoteId: 'original', remoteFileId: 'note', idType: 'etag', size: 4, mtime: 1,
+    isConflicted: false, remoteEtag: 'original',
+  });
+  let credential = 'initial';
+  const onPathAccessChange = jest.fn();
+  const remote: RemoteFileInfo = {
+    path, fileId: 'note', checksum: await sha256(bytes('next')), etag: 'current',
+    size: 4, lastModified: 2, permissions: 'G',
+  };
+  const client = {
+    statFile: jest.fn(async () => remote),
+    getFiles: jest.fn(async () => [remote]),
+    getDirectories: jest.fn(async () => [{ path: 'Team', fileId: 'team' }]),
+    recalcChecksum: jest.fn(async () => remote.checksum),
+    downloadFile: jest.fn(async (_path: string) => bytes('next')),
+  };
+  const engine = new SyncEngine({
+    app: vault.app, settings: { ...DEFAULT_SETTINGS }, localAdapter, stateDB,
+    statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() },
+    readAppPassword: () => credential,
+    onPathAccessChange,
+    webdavFactory: { createClient: async () => ({ client, features: { isNextcloud: true } }) },
+    pluginDir, configDir: '.obsidian',
+  } as never);
+  engine.pathAccess.observe([{ path, fileId: 'note', directory: false, permissions: 'G' }]);
+  return {
+    engine, client, vault, stateDB, localHash, onPathAccessChange,
+    changeCredential: () => { credential = 'replacement'; },
+    close: async () => { localAdapter.dispose(); await stateDB.flush(); },
+  };
+}
+
+it.each(['active', 'stopped', 'reauthenticated'])('publishes mirror permissions only for the active account (%s)', async outcome => {
+  const { engine, client, stateDB, onPathAccessChange, changeCredential, close } = await fixture();
+  try {
+    await engine.abortAndWait();
+    onPathAccessChange.mockClear();
+    client.getFiles.mockImplementationOnce(async () => {
+      if (outcome === 'stopped') engine.requestStop();
+      if (outcome === 'reauthenticated') changeCredential();
+      engine.pathAccess.observe([{ path, fileId: 'note', directory: false, permissions: 'GWDNV' }], '');
+      return [await client.statFile()];
+    });
+
+    const plan = await engine.planRemoteMirror();
+    expect(plan.ok).toBe(true);
+    expect(Object.values(stateDB.snapshot().pathAccess ?? {})[0]?.nodes.find(node => node.path === path)?.permissions)
+      .toBe(outcome === 'active' ? 'GWDNV' : 'G');
+    expect(onPathAccessChange).toHaveBeenCalledTimes(outcome === 'active' ? 1 : 0);
+  } finally { await close(); }
+});
+
+it('preserves a same-size, same-mtime edit made during a read-only mirror download', async () => {
+  const { engine, client, vault, stateDB, localHash, close } = await fixture();
+  try {
+    const plan = await engine.planRemoteMirror();
+    expect(plan.downloads.map(entry => entry.path)).toEqual([path]);
+    const before = (await vault.adapter.stat(path))!;
+    client.downloadFile.mockImplementationOnce(async () => {
+      await vault.adapter.write(path, 'edit', { mtime: before.mtime });
+      return bytes('next');
+    });
+
+    const result = await engine.applyRemoteMirror(plan);
+    expect(vault.readLocal(path)).toBe('edit');
+    expect(stateDB.getFile(path)?.localHash).toBe(localHash);
+    expect(result.downloaded).toBe(0);
+  } finally { await close(); }
+});
+
+it('keeps the previous sync base if a skipped read-only note changes after mirror planning', async () => {
+  const { engine, client, vault, stateDB, localHash, close } = await fixture();
+  try {
+    client.getFiles.mockResolvedValueOnce([{ ...await client.statFile(), checksum: localHash }]);
+    client.recalcChecksum.mockResolvedValueOnce(localHash);
+    const plan = await engine.planRemoteMirror();
+    expect(plan.skipped.map(entry => entry.path)).toEqual([path]);
+    const before = (await vault.adapter.stat(path))!;
+    await vault.adapter.write(path, 'edit', { mtime: before.mtime });
+
+    await engine.applyRemoteMirror(plan);
+    expect(vault.readLocal(path)).toBe('edit');
+    expect(stateDB.getFile(path)?.remoteEtag).toBe('original');
+    expect(stateDB.getFile(path)?.localHash).toBe(localHash);
+  } finally { await close(); }
+});
+
+it('keeps the draft and issue if credentials change during its server download', async () => {
+  const { engine, client, vault, stateDB, localHash, changeCredential, close } = await fixture();
+  try {
+    await vault.adapter.write(path, 'draft');
+    const issue = { path, action: 'update', reason: 'read-only' } as const;
+    engine.pathAccess.record(issue);
+    client.downloadFile.mockImplementationOnce(async () => {
+      changeCredential();
+      return bytes('next');
+    });
+
+    await expect(engine.discardPermissionDraft(issue)).rejects.toThrow();
+    expect(vault.readLocal(path)).toBe('draft');
+    expect(stateDB.getFile(path)?.localHash).toBe(localHash);
+    expect(engine.pathAccess.issue(path)).toBe(issue);
+  } finally { await close(); }
+});

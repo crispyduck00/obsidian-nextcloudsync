@@ -3,6 +3,7 @@ import type { StateDB } from '../data/StateDB';
 import type { IWebDAVClient } from '../network/IWebDAVClient';
 import { isSafeVaultRelativePath } from '../network/remotePath';
 import { ConflictError, NetworkError, type FileRenameIssue, type FileState, type PendingFileRename, type RemoteFileInfo } from '../types';
+import { PathAccessError } from './access/PathAccess';
 import { AsyncMutex } from '../util/AsyncMutex';
 import { sha256 } from '../util/hash';
 import { MAX_HASH_SIZE } from '../util/limits';
@@ -41,6 +42,7 @@ function pathsOf(rename: PendingFileRename): string[] {
 }
 
 function issueFor(error: unknown): FileRenameIssue {
+  if (error instanceof PathAccessError) return error.issue.reason === 'read-only' ? 'read-only' : 'denied';
   if (error instanceof NetworkError) {
     if (error.status === 423) return 'locked';
     if (error.status === 403) return 'denied';
