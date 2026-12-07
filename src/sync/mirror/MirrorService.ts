@@ -208,22 +208,25 @@ export class MirrorService {
         // Skipped files (content already matched) never ran downloadFile; track them as unchanged
         // (localHash === remoteId), else the next sync reads them as a conflict.
         for (const remote of toTrack) {
-          const remoteId = remote.checksum ?? remote.etag ?? String(remote.size);
-          const idType: FileState['idType'] = remote.checksum ? 'sha256' : (remote.etag ? 'etag' : 'size');
-          // A file that changed after the plan was built must not be marked converged: the next sync decides.
           const planned = plannedByPath.get(remote.path);
           const nowStat = await this.deps.localAdapter.stat(remote.path);
-          if (!planned || !nowStat || nowStat.size !== planned.size || nowStat.mtime !== planned.mtime) {
+          const existing = this.deps.stateDB.getFile(remote.path);
+          const hash = remote.checksum;
+          // A local replacement can retain the size and mtime from the preview.
+          if (!planned || !nowStat || nowStat.size !== planned.size || nowStat.mtime !== planned.mtime
+              || !hash || await this.readLocalHash(remote.path) !== hash) {
+            if (existing && (existing.localMtime !== undefined || existing.localSize !== undefined)) {
+              this.deps.stateDB.setFile({ ...existing, localMtime: undefined, localSize: undefined });
+            }
             void this.deps.logger?.log(`mirror: ${remote.path} changed locally since the plan — left for the next sync`);
             continue;
           }
-          const existing = this.deps.stateDB.getFile(remote.path);
-          const localHash = remote.checksum ?? existing?.localHash ?? remoteId;
-          this.deps.stateDB.setFile(await withLocalSignature(this.deps.localAdapter, {
-            path: remote.path, localHash, remoteId, idType,
+          this.deps.stateDB.setFile({
+            path: remote.path, localHash: hash, remoteId: hash, idType: 'sha256',
             size: remote.size, mtime: remote.lastModified || (existing?.mtime ?? 0),
             remoteFileId: remote.fileId, isConflicted: false,
-          }, remote.lastModified));
+            localSize: nowStat.size, localMtime: nowStat.mtime, remoteMtime: remote.lastModified,
+          });
         }
         // Also clears entries whose local file was already absent but still tracked.
         for (const path of toDrop) {
@@ -280,6 +283,14 @@ export class MirrorService {
       `mirror: applied — downloaded=${result.downloaded}, deleted=${result.deleted}, skipped=${result.skipped}, createdDirs=${result.createdDirs}, errors=${result.errors.length}`,
     );
     return result;
+  }
+
+  private async readLocalHash(path: string): Promise<string | null> {
+    try {
+      return await sha256(await this.deps.localAdapter.readBinary(path));
+    } catch {
+      return null;
+    }
   }
 
   // Remote wins: forced overwrite, not a 3-way merge. Excluded paths (unlisted plugins, data.json of a plugin

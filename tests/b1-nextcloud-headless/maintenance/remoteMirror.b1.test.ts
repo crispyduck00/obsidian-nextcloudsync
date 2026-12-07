@@ -118,6 +118,47 @@ describeLive('Layer B (MIR-B1) - Pull mirror against a live server', (getEnv) =>
     expect(await remoteFingerprint(target.client)).toEqual(before);
   }, TEST_TIMEOUT);
 
+  it('uploads a same-size, same-mtime edit made after the Mirror preview on the next ordinary sync', async () => {
+    const target = makeDevice(getEnv(), ws.remoteBase, 'target-preview-edit');
+    const path = 'writable.md';
+    const mtime = Date.UTC(2020, 0, 1);
+    const original = 'Original text\n';
+    const edited = 'Modified text\n';
+    await baseClient.uploadFile(path, new TextEncoder().encode(original).buffer, mtime);
+    await target.sync();
+    const tracked = target.stateDB.getFile(path);
+    const before = await baseClient.statFile(path);
+    expect(before?.fileId).toBeTruthy();
+    expect(tracked?.remoteFileId).toBe(before?.fileId);
+
+    await baseClient.uploadFile('server-only.md', new TextEncoder().encode('New remote file\n').buffer);
+    const plan = await target.engine.planRemoteMirror();
+    expect(plan.ok).toBe(true);
+    expect(plan.skipped.map(file => file.path)).toEqual([path]);
+    expect(plan.downloads.map(file => file.path)).toEqual(['server-only.md']);
+
+    const previewStat = await target.vault.adapter.stat(path);
+    expect(previewStat?.mtime).toBe(mtime);
+    await target.vault.adapter.write(path, edited, { mtime });
+    expect(await target.vault.adapter.stat(path)).toEqual(previewStat);
+    const mirrorResult = await target.engine.applyRemoteMirror(plan);
+    expect(mirrorResult.downloaded).toBe(1);
+    expect(target.vault.readLocal(path)).toBe(edited);
+    expect(target.stateDB.getFile(path)?.localHash).toBe(tracked?.localHash);
+    expect((await baseClient.statFile(path))?.etag).toBe(before?.etag);
+
+    // The automatic path must notice the invalidated signature, without Sync now's extra verification.
+    await target.engine.syncManual({ manual: false });
+    expect(target.engine.getLastSessionSummary()).toMatchObject({ uploadedCount: 1, errorCount: 0 });
+    expect(new TextDecoder().decode(await baseClient.downloadFile(path))).toBe(edited);
+    expect((await baseClient.statFile(path))?.fileId).toBe(before?.fileId);
+
+    const after = await remoteFingerprint(target.client);
+    await target.engine.syncManual({ manual: false });
+    expectQuiet(target);
+    expect(await remoteFingerprint(target.client)).toEqual(after);
+  }, TEST_TIMEOUT);
+
   it('[SPEC:MIR-B1-4]: after a mirror and an app restart, two syncs transfer nothing and the second short-circuits', async () => {
     const env = getEnv();
     const { target } = await prepareDivergedTarget(env, 'm4');
