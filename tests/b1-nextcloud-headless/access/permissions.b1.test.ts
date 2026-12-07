@@ -57,7 +57,7 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
     const leaf = `acl-mirror-race-${Date.now()}`;
     const folder = `${mount}/${leaf}`;
     const file = folder + '/Note.md';
-    const device = makeDevice(viewerEnv, root!, leaf);
+    const device = makeDevice(viewerEnv, root!, leaf, { permissionAware: true });
     const setRights = (...rights: string[]) => run(acl!, [`${leaf}/Note.md`, viewerEnv.username, ...rights]);
     const download = device.client.downloadFile.bind(device.client);
     const hook = jest.spyOn(device.client, 'downloadFile');
@@ -100,7 +100,7 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
     const copies = leaf + '-copies';
     const setRights = async (...rights: string[]) => run(acl!, [`${leaf}/Mixed.md`, peer.username, ...rights]);
     const network = recordRequests();
-    const device = makeDevice(viewerEnv, root!, leaf);
+    const device = makeDevice(viewerEnv, root!, leaf, { permissionAware: true });
     try {
       await owner.uploadFile(file, textBuf('Original\n'));
       await owner.uploadFile(sibling, textBuf('Writable\n'));
@@ -179,8 +179,8 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
   });
 
   liveIt.each([
-    ['RC26', false],
-    ['RC25 without permission metadata', true],
+    ['an index with permission metadata', false],
+    ['a regular index without permission metadata', true],
   ] as const)('holds a local read-only share after the share is removed while still on %s', async (_label, upgradeFromRc25) => {
     const ownerEnv = getEnv();
     const viewerEnv = viewerOf(ownerEnv);
@@ -193,7 +193,7 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
       await owner.uploadFile(file, textBuf('Shared read-only\n'));
       shareId = await shares.add('/' + root! + '/' + file, viewerEnv.username);
       await receiver.moveFile(file, root! + '/' + file);
-      const device = makeDevice(viewerEnv, root!, file);
+      const device = makeDevice(viewerEnv, root!, file, { permissionAware: true });
       await device.engine.syncManual({ manual: true, refreshRemote: true });
       expect(device.engine.pathAccess.node(file)?.mountRoot).toBe(true);
       expect(device.engine.pathAccess.denial('rename', file, 'Different.md')).toMatchObject({ reason: 'mount' });
@@ -229,7 +229,7 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
     try {
       await viewer.uploadFile(file, textBuf('Original private work\n'));
       await owner.uploadFile(file, textBuf('Different file\n'));
-      const device = makeDevice(viewerEnv, root!, file);
+      const device = makeDevice(viewerEnv, root!, file, { permissionAware: true });
       await device.engine.syncManual({ manual: true, refreshRemote: true });
       const priorId = device.stateDB.getFile(file)!.remoteFileId!;
       expect(device.vault.readLocal(file)).toBe('Original private work\n');
@@ -269,7 +269,7 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
       await owner.uploadFile(file, textBuf('Original shared note\n'));
       shareId = await shares.add('/' + root! + '/' + file, viewerEnv.username);
       await incoming.moveFile(file, root! + '/' + file);
-      const device = makeDevice(viewerEnv, root!, file);
+      const device = makeDevice(viewerEnv, root!, file, { permissionAware: true });
       await device.engine.syncManual({ manual: true, refreshRemote: true });
       const priorId = device.stateDB.getFile(file)!.remoteFileId!;
       expect(device.engine.pathAccess.readOnly(file)).toBe(true);
@@ -315,7 +315,7 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
       shareId = await shares.add('/' + root! + '/' + folder, viewerEnv.username);
       await waitForSharedFile(viewerEnv, folder, 'Shared.md');
       const reader = makeClient(viewerEnv, folder);
-      const device = makeDevice(viewerEnv, folder, folder);
+      const device = makeDevice(viewerEnv, folder, folder, { permissionAware: true });
       await device.engine.syncManual({ manual: true, refreshRemote: true });
       await device.vault.adapter.write(file, 'Unsynced draft\n');
       await device.engine.syncManual({ manual: true, refreshRemote: true });
@@ -343,7 +343,7 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
     const folder = `${mount}/${leaf}`;
     const draft = folder + '/Local.md';
     const writable = folder + '/Nested/Editable.md';
-    const device = makeDevice(viewerEnv, root!, leaf);
+    const device = makeDevice(viewerEnv, root!, leaf, { permissionAware: true });
     try {
       await owner.uploadFile(writable, textBuf('Visible to the viewer\n'));
       await run(acl!, [leaf, viewerEnv.username, '-create', '-write', '-delete']);
@@ -385,7 +385,7 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
     const folder = 'acl-root-' + Date.now();
     const file = folder + '/Note.md';
     const owner = makeClient(ownerEnv, remoteBase);
-    const device = makeDevice(viewerEnv, remoteBase, folder);
+    const device = makeDevice(viewerEnv, remoteBase, folder, { permissionAware: true });
     try {
       await owner.uploadFile(file, textBuf('Original\n'));
       await device.engine.syncManual({ manual: true, refreshRemote: true });
@@ -408,7 +408,7 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
     const leaf = 'acl-race-' + Date.now();
     const folder = `${mount}/${leaf}`;
     const file = folder + '/Note.md';
-    const device = makeDevice(viewerEnv, root!, leaf);
+    const device = makeDevice(viewerEnv, root!, leaf, { permissionAware: true });
     const requests = recordRequests();
     try {
       await owner.uploadFile(file, textBuf('Server version\n'));

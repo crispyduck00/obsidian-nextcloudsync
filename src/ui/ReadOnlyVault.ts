@@ -23,6 +23,17 @@ function below(path: string, parent: string): boolean {
   return path === parent || path.startsWith(parent + '/');
 }
 
+function linkName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '').toLowerCase();
+}
+
+function shortLinkName(link: string): string | undefined {
+  const path = link.split('#', 1)[0];
+  let decoded = path;
+  try { decoded = decodeURIComponent(path); } catch { /* Treat a malformed escape as literal text. */ }
+  return decoded && !decoded.includes('/') ? linkName(decoded) : undefined;
+}
+
 export class ReadOnlyVault {
   private readonly views = new Map<View, (() => void)[]>();
   private readonly leaves = new Map<WorkspaceLeaf, (() => void)[]>();
@@ -66,7 +77,7 @@ export class ReadOnlyVault {
     this.patch(this.cleanup, vault, 'copy', next => async (file, path) => { create(path, file instanceof TFolder); return next(file, path); });
     this.patch(this.cleanup, vault, 'delete', next => async (file, force) => { remove(file); return next(file, force); });
     this.patch(this.cleanup, vault, 'trash', next => async (file, system) => { remove(file); return next(file, system); });
-    // The raw Vault API changes only the path. FileManager can rewrite links as part of the move.
+    // Unlike FileManager, a raw rename does not rewrite links itself. Some add-ons do so from its event.
     this.patch(this.cleanup, vault, 'rename', next => async (file, to) => { move(file, to, false); return next(file, to); });
     this.patch(this.cleanup, fileManager, 'renameFile', next => async (file, to) => { move(file, to); return next(file, to); });
     this.patch(this.cleanup, fileManager, 'trashFile', next => async file => { remove(file); return next(file); });
@@ -117,17 +128,47 @@ export class ReadOnlyVault {
     }
   }
 
-  private moveDenial(file: TAbstractFile, target: string, checkBacklinks = true): AccessIssue | undefined {
+  private moveDenial(file: TAbstractFile, target: string, fileManager = true): AccessIssue | undefined {
     if (target === file.path) return undefined;
     const action = parentDir(file.path) === parentDir(target) ? 'rename' : 'move';
     const denied = this.access.denial(action, file.path, target, file instanceof TFolder);
-    if (denied || !checkBacklinks) return denied;
-    // Obsidian updates references as part of the same rename, including links inside moved notes.
-    for (const [source, links] of Object.entries(this.app.metadataCache.resolvedLinks ?? {})) {
-      if (this.access.readOnly(source) && Object.keys(links).some(link => below(link, file.path)
-        || (action === 'move' && below(source, file.path)))) {
-        return { path: file.path, target, action, reason: 'read-only', blockedBy: source };
+    if (denied) return denied;
+
+    const enabled = (this.app as App & { plugins?: { enabledPlugins?: ReadonlySet<string> } }).plugins?.enabledPlugins;
+    const headingSync = enabled?.has('obsidian-filename-heading-sync');
+    const updatesLinks = fileManager || enabled?.has('advanced-rename-and-delete-handler') || enabled?.has('folder-notes');
+    const blockedBy = headingSync && file instanceof TFile && file.extension === 'md' && this.access.readOnly(file.path)
+      ? file.path : updatesLinks ? this.protectedLinkSource(file, target, action === 'move') : undefined;
+    if (blockedBy) return { path: file.path, target, action, reason: 'read-only', blockedBy };
+  }
+
+  private protectedLinkSource(file: TAbstractFile, target: string, moving: boolean): string | undefined {
+    const { metadataCache } = this.app;
+    const names = new Set<string>();
+    let namesCollected = false;
+    const addNames = (item: TAbstractFile): void => {
+      if (item instanceof TFolder) item.children?.forEach(addNames);
+      else names.add(linkName(target + item.path.slice(file.path.length)));
+    };
+
+    // The public cache can identify known dependent notes. It cannot describe arbitrary add-on writes.
+    for (const [source, links] of Object.entries(metadataCache.resolvedLinks ?? {})) {
+      if (!this.access.readOnly(source)) continue;
+      const destinations = Object.keys(links);
+      if (!destinations.length) continue;
+      if (destinations.some(link => below(link, file.path))
+          || ((moving || file instanceof TFolder) && below(source, file.path))) return source;
+
+      // Introducing a duplicate short name may change what a protected note resolves to.
+      const cache = metadataCache.getCache?.(source);
+      const references = [...cache?.links ?? [], ...cache?.embeds ?? [], ...cache?.frontmatterLinks ?? []];
+      if (!references.length) continue;
+      if (!namesCollected) {
+        addNames(file);
+        namesCollected = true;
       }
+      const duplicates = new Set(destinations.map(linkName).filter(name => names.has(name)));
+      if (references.some(ref => duplicates.has(shortLinkName(ref.link) ?? ''))) return source;
     }
   }
 

@@ -79,6 +79,8 @@ export interface DavSyncSettings {
   useClientPush: boolean;
   /** Optional WebSocket endpoint override. Empty = auto-detect from Nextcloud capabilities. */
   clientPushUrlOverride: string;
+  /** Opt in to applying effective Nextcloud permissions in this vault. */
+  permissionAware: boolean;
   /** One-time Android foreground-watch opt-in boundary. */
   mobileWatchMigrationVersion?: number;
   /** Startup sync delay in seconds, 0-10; 0 = no startup sync. */
@@ -137,6 +139,7 @@ export const DEFAULT_SETTINGS: DavSyncSettings = {
   newItemDelaySeconds: 0,
   useClientPush: false,
   clientPushUrlOverride: '',
+  permissionAware: false,
   mobileWatchMigrationVersion: 0,
   startupSyncDelaySeconds: 1,
   networkConcurrency: 16, // overridden on first run by autoNetworkConcurrency()

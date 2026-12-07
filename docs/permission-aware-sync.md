@@ -1,12 +1,12 @@
 # Permission-aware Nextcloud sync
 
-Fast Nextcloud Sync reads the effective WebDAV rights of the signed-in account. Nextcloud applies group membership, inheritance and overrides. Each visible file or folder retains its own rights and identity in the device index.
+With **Respect Nextcloud permissions (experimental)** enabled, Fast Nextcloud Sync reads the effective WebDAV rights of the signed-in account. Nextcloud applies group membership, inheritance and overrides. Each visible file or folder retains its own rights and identity in the device index. Restart Obsidian to apply the setting. The default is off. See the [School pilot](SCHOOL-PERMISSIONS-ALPHA.md) for a separate test-vault setup.
 
 ## Obsidian behavior
 
 A Markdown note without write permission opens in Reading view and shows a lock in its header. A mount root remains protected against rename, move and delete, even when the account can create and edit its contents. Ancestor operations also check the affected subtree. The file explorer marks visible mount points and restricted paths.
 
-The plugin checks the action before Obsidian changes a local file or rewrites a protected link. The standard file-manager and vault operations are guarded. Additional host hooks cover the Reading view switch, editor save and common explorer batch actions. Their native behavior is part of desktop and Android acceptance.
+The plugin checks the standard file-manager and vault operations before Obsidian changes a protected path. It checks indexed protected references on relevant rename and move paths. Additional host hooks cover the Reading view switch, editor save and common explorer batch actions. Add-ons can perform independent follow-up edits, including edits that cannot be inferred from the current link index. Their native behavior is part of desktop and Android acceptance.
 
 ## Sync behavior
 

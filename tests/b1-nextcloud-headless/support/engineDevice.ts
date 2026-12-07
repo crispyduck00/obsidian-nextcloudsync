@@ -31,15 +31,19 @@ export interface Device {
   historyStore?: SyncHistoryStore;
   client: NextcloudClient;
   settings: DavSyncSettings;
+  permissionAware: boolean;
   sync(): Promise<void>;
 }
 
+type DeviceOptions = Partial<DavSyncSettings> & {
+  onTeamMountDiscovered?: () => void;
+  recordActivity?: boolean;
+  permissionAware?: boolean;
+};
+
 export function makeDevice(
   env: LiveEnv, remoteBase: string, deviceId: string,
-  { onTeamMountDiscovered, recordActivity, ...over }: Partial<DavSyncSettings> & {
-    onTeamMountDiscovered?: () => void;
-    recordActivity?: boolean;
-  } = {},
+  { onTeamMountDiscovered, recordActivity, permissionAware = false, ...over }: DeviceOptions = {},
   vault: FakeVault = new FakeVault(), creationTimeSupport: CreationTimeSupport = 'settable',
   readAppPassword: AppPasswordReader = () => env.appPassword,
   preloadedState?: StateDB,
@@ -77,22 +81,24 @@ export function makeDevice(
     statusBar: noopStatusBar,
     webdavFactory,
     onTeamMountDiscovered,
+    permissionAware,
     readAppPassword,
     pluginDir: PLUGIN_DIR,
     configDir: CONFIG_DIR,
     isLocalVaultAvailable: () => localAdapter.isFolder(PLUGIN_DIR),
   } as never);
-  return { engine, vault, localAdapter, stateDB, baseStore, cleanSideStore, historyStore, client, settings, sync: () => engine.syncManual({ manual: true }) };
+  return { engine, vault, localAdapter, stateDB, baseStore, cleanSideStore, historyStore, client, settings, permissionAware,
+    sync: () => engine.syncManual({ manual: true }) };
 }
 
 // Models an app restart: a fresh engine over the same vault with every store re-read from disk.
 export async function restartDevice(
-  env: LiveEnv, remoteBase: string, d: Device, over: Partial<DavSyncSettings> = {},
+  env: LiveEnv, remoteBase: string, d: Device, over: DeviceOptions = {},
 ): Promise<Device> {
   const stateDB = new StateDB(d.vault.adapter, PLUGIN_DIR, d.settings.deviceId);
   await stateDB.load();
-  const next = makeDevice(env, remoteBase, d.settings.deviceId, { ...over, recordActivity: !!d.historyStore }, d.vault,
-    undefined, undefined, stateDB);
+  const next = makeDevice(env, remoteBase, d.settings.deviceId,
+    { permissionAware: d.permissionAware, ...over, recordActivity: !!d.historyStore }, d.vault, undefined, undefined, stateDB);
   await next.baseStore.load();
   await next.cleanSideStore.load();
   await next.historyStore?.load();

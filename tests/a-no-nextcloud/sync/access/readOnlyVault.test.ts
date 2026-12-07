@@ -19,12 +19,16 @@ function host() {
     copy: jest.fn(async (_file: TFile, _path: string) => sibling),
   };
   const manager = {
-    renameFile: jest.fn(async (_file: TFile) => {}),
+    renameFile: jest.fn(async (_file: TFile | TFolder, _to: string) => {}),
     trashFile: jest.fn(async (_file: TFile) => {}),
     processFrontMatter: jest.fn(async (_file: TFile, _fn: (frontmatter: unknown) => void) => {}),
   };
   const app = {
-    vault, fileManager: manager, metadataCache: { resolvedLinks: {} },
+    vault, fileManager: manager, metadataCache: {
+      resolvedLinks: {} as App['metadataCache']['resolvedLinks'],
+      getCache: jest.fn((_path: string): ReturnType<App['metadataCache']['getCache']> => null),
+    },
+    plugins: { enabledPlugins: new Set<string>() },
     workspace: { on: jest.fn(), offref: jest.fn(), getLeavesOfType: () => [] },
   };
   return { app, vault, manager, file, sibling, folder, parent };
@@ -74,6 +78,7 @@ describe('Obsidian access guards', () => {
       await vault.create('Team/New.md', 'created');
       expect(modify).toHaveBeenCalledWith(sibling, 'updated', undefined);
       expect(create).toHaveBeenCalledWith('Team/New.md', 'created', undefined);
+      expect(app.metadataCache.getCache).not.toHaveBeenCalled();
     } finally { guards.destroy(); }
     expect(vault.modify).toBe(modify);
     expect(manager.trashFile).toBe(trashFile);
@@ -107,6 +112,114 @@ describe('Obsidian access guards', () => {
     try {
       await expect(vault.rename(sibling, target)).resolves.toBeUndefined();
       expect(nativeRename).toHaveBeenCalledWith(sibling, target);
+    } finally { guards.destroy(); }
+  });
+
+  it.each(['advanced-rename-and-delete-handler', 'folder-notes'])('prevents a raw rename from triggering protected link rewrites through %s', async plugin => {
+    const { app, vault, sibling, file } = host();
+    app.plugins.enabledPlugins.add(plugin);
+    app.metadataCache.resolvedLinks = { [file.path]: { [sibling.path]: 1 } };
+    const access = new PathAccess('vault');
+    access.observe([{ path: file.path, fileId: 'read', directory: false, permissions: 'G' }]);
+    let backlinkContents = '[[Edit|display]]';
+    vault.modify.mockImplementation(async (_file, next) => { backlinkContents = next; });
+    vault.rename.mockImplementation(async (_file, next) => {
+      sibling.path = next;
+      await vault.modify(file, '[[Other|display]]');
+    });
+    const nativeRename = vault.rename;
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    try {
+      await expect(vault.rename(sibling, 'Team/Other.md')).rejects.toMatchObject({ issue: { blockedBy: file.path } });
+      expect(sibling.path).toBe('Team/Edit.md');
+      expect(backlinkContents).toBe('[[Edit|display]]');
+      expect(nativeRename).not.toHaveBeenCalled();
+      expect(access.pending()).toEqual([]);
+
+      access.observe([{ path: file.path, fileId: 'read', directory: false, permissions: 'GW' }]);
+      await vault.rename(sibling, 'Team/Other.md');
+      expect(sibling.path).toBe('Team/Other.md');
+      expect(backlinkContents).toBe('[[Other|display]]');
+    } finally { guards.destroy(); }
+  });
+
+  it('lets normal writable moves through with a rename listener and unrelated protected links', async () => {
+    const { app, vault, manager, sibling, file } = host();
+    app.plugins.enabledPlugins.add('advanced-rename-and-delete-handler');
+    app.metadataCache.resolvedLinks = { [file.path]: { 'Other/Unrelated.md': 1 } };
+    const access = new PathAccess('vault');
+    access.observe([{ path: file.path, fileId: 'read', directory: false, permissions: 'G' }]);
+    const nativeRename = vault.rename;
+    const nativeManager = manager.renameFile;
+    nativeManager.mockImplementation(async (item, path) => { await vault.rename(item, path); });
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    try {
+      await vault.rename(sibling, 'Elsewhere/Edit.md');
+      await manager.renameFile(sibling, 'Team/New.md');
+      expect(nativeRename).toHaveBeenCalledWith(sibling, 'Elsewhere/Edit.md');
+      expect(nativeRename).toHaveBeenCalledWith(sibling, 'Team/New.md');
+      expect(nativeManager).toHaveBeenCalledWith(sibling, 'Team/New.md');
+    } finally { guards.destroy(); }
+  });
+
+  it('lets a same-path rename reach the host without inspecting link rewrites', async () => {
+    const { app, manager, vault, file } = host();
+    app.plugins.enabledPlugins.add('advanced-rename-and-delete-handler');
+    app.metadataCache.resolvedLinks = { [file.path]: { [file.path]: 1 } };
+    const access = new PathAccess('vault');
+    access.observe([{ path: file.path, fileId: 'read', directory: false, permissions: 'G' }]);
+    const nativeRename = vault.rename;
+    const nativeManager = manager.renameFile;
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    try {
+      await vault.rename(file, file.path);
+      await manager.renameFile(file, file.path);
+      expect(nativeRename).toHaveBeenCalledWith(file, file.path);
+      expect(nativeManager).toHaveBeenCalledWith(file, file.path);
+      expect(app.metadataCache.getCache).not.toHaveBeenCalled();
+    } finally { guards.destroy(); }
+  });
+
+  it.each(['links', 'embeds', 'frontmatterLinks'])('recognizes protected duplicate short names in indexed %s', async kind => {
+    const { app, manager, sibling, file } = host();
+    app.metadataCache.resolvedLinks = { [file.path]: { 'Reference/Old Photo.md': 1 } };
+    app.metadataCache.getCache.mockReturnValue({ [kind]: [{ link: 'Old%20Photo#Details' }] });
+    const access = new PathAccess('vault');
+    access.observe([{ path: file.path, fileId: 'read', directory: false, permissions: 'G' }]);
+    const nativeRename = manager.renameFile;
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    try {
+      await expect(manager.renameFile(sibling, 'Team/Old Photo.md')).rejects.toMatchObject({ issue: { blockedBy: file.path } });
+      expect(nativeRename).not.toHaveBeenCalled();
+      app.metadataCache.getCache.mockReturnValue({ [kind]: [{ link: 'Reference/Old%20Photo#Details' }] });
+      await manager.renameFile(sibling, 'Team/Old Photo.md');
+      expect(nativeRename).toHaveBeenCalledWith(sibling, 'Team/Old Photo.md');
+    } finally { guards.destroy(); }
+  });
+
+  it('protects links inside a moved note that may be renamed and moved but cannot be edited', async () => {
+    const { app, manager, file } = host();
+    app.metadataCache.resolvedLinks = { [file.path]: { 'Image.png': 1 } };
+    const access = new PathAccess('vault');
+    access.observe([{ path: file.path, fileId: 'read', directory: false, permissions: 'GNV' }]);
+    const nativeRename = manager.renameFile;
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    try {
+      await expect(manager.renameFile(file, 'Elsewhere/Read.md')).rejects.toMatchObject({ issue: { blockedBy: file.path } });
+      expect(nativeRename).not.toHaveBeenCalled();
+    } finally { guards.destroy(); }
+  });
+
+  it('guards a raw rename that lets Filename Heading Sync edit a note without content rights', async () => {
+    const { app, vault, file } = host();
+    app.plugins.enabledPlugins.add('obsidian-filename-heading-sync');
+    const access = new PathAccess('vault');
+    access.observe([{ path: file.path, fileId: 'read', directory: false, permissions: 'GNV' }]);
+    const nativeRename = vault.rename;
+    const guards = new ReadOnlyVault(app as unknown as App, access);
+    try {
+      await expect(vault.rename(file, 'Team/Renamed.md')).rejects.toMatchObject({ issue: { blockedBy: file.path } });
+      expect(nativeRename).not.toHaveBeenCalled();
     } finally { guards.destroy(); }
   });
 

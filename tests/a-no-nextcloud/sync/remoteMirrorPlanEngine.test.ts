@@ -25,6 +25,7 @@ function makeEngine(over: {
   localFiles?: Array<{ path: string; content: Uint8Array }>;
   recalcChecksum?: jest.Mock;
   getDirectories?: jest.Mock;
+  permissionAware?: boolean;
 }) {
   const feats: NextcloudFeatures = {
     isNextcloud: true, version: '30', hasChecksums: true, hasFilesLocking: false,
@@ -63,7 +64,7 @@ function makeEngine(over: {
     : jest.fn(async () => ({ client, features: feats }));
   const engine = new SyncEngine({
     app: { vault, fileManager: {} }, settings: settings(), localAdapter,
-    stateDB, statusBar: {}, webdavFactory: { createClient }, onFeatures: jest.fn(),
+    stateDB, statusBar: {}, webdavFactory: { createClient }, onFeatures: jest.fn(), permissionAware: over.permissionAware,
     pluginDir: '.obsidian/plugins/nextcloud-sync', configDir: '.obsidian',
   } as never);
   return { engine, client, createClient };
@@ -73,7 +74,7 @@ describe('[SPEC:MIR-1] SyncEngine.planRemoteMirror — connects on demand', () =
   it('omits a local-only draft under a read-only Nextcloud folder from mirror deletions', async () => {
     const content = new TextEncoder().encode('New draft entered outside Obsidian');
     const path = 'School/Local.md';
-    const { engine } = makeEngine({ localFiles: [{ path, content }] });
+    const { engine } = makeEngine({ localFiles: [{ path, content }], permissionAware: true });
     engine.pathAccess.observe([{ path: 'School', fileId: 'folder', directory: true, permissions: 'G' }]);
     const plan = await engine.planRemoteMirror();
     expect(plan.ok).toBe(true);

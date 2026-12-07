@@ -133,6 +133,8 @@ interface SyncEngineOptions {
   // Lets the host persist the server version without coupling the engine to settings persistence.
   onFeatures?: (features: NextcloudFeatures) => void;
   onTeamMountDiscovered?: () => void;
+  /** Opt in to observing and honoring the signed-in account's effective Nextcloud permissions. */
+  permissionAware?: boolean;
   onPathAccessChange?: () => void;
   // Plugin ids whose code was written and that still need an Obsidian restart. Shared with the host so it
   // outlives engine re-creation; a fresh set when omitted.
@@ -155,6 +157,7 @@ export class SyncEngine {
   // Set by requestStop(): workers stop pulling new work, while the run's finally block still saves state.
   private cancelled = false;
   private observingMirrorAccess = false;
+  private hasObservedPermissionRoot = false;
   // Lets abortAndWait() await a running sync's wind-down (including its final state save) before a reset.
   private currentRun: Promise<boolean> | null = null;
   private folderMoveRecoveryPaths: readonly string[] = [];
@@ -217,18 +220,21 @@ export class SyncEngine {
 
   constructor(private readonly opts: SyncEngineOptions) {
     const scope = this.fileRenameScope();
-    this.pathAccess = new PathAccess(scope, opts.stateDB?.getPathAccess?.(scope), snapshot => {
+    const previousAccess = opts.permissionAware ? opts.stateDB?.getPathAccess?.(scope) : undefined;
+    this.hasObservedPermissionRoot = previousAccess?.rootListed === true;
+    this.pathAccess = new PathAccess(scope, previousAccess, opts.permissionAware ? snapshot => {
       if (scope !== this.fileRenameScope() || (this.cancelled
         && (!this.observingMirrorAccess || !this.hasCurrentClientCredentials(this.connectedPassword)))) return;
+      this.hasObservedPermissionRoot = snapshot.rootListed === true;
       opts.stateDB.setPathAccess?.(snapshot);
       opts.onPathAccessChange?.();
-    }, {
+    } : undefined, opts.permissionAware ? {
       id: path => opts.stateDB?.getFile?.(path)?.remoteFileId ?? opts.stateDB?.getDir?.(path)?.remoteFileId,
       entries: () => [
         ...(opts.stateDB?.getAllFiles?.() ?? []).map(file => ({ path: file.path, fileId: file.remoteFileId, directory: false })),
         ...(opts.stateDB?.getAllDirs?.() ?? []).map(dir => ({ path: dir.path, fileId: dir.remoteFileId, directory: true })),
       ],
-    });
+    } : undefined);
     this.localCreations = opts.localCreationGrace
       ?? new LocalCreationGrace(() => (opts.settings.newItemDelaySeconds ?? 0) * 1000);
     this.pluginsAwaitingRestart = opts.pluginsAwaitingRestart ?? new Set();
@@ -469,9 +475,11 @@ export class SyncEngine {
     });
     this.mirror = new MirrorService({
       hasPendingRenames: () => this.pendingFileRenames.list().length > 0 || this.pendingFolderMoves.list().length > 0,
-      isPermissionHeld: path => this.pathAccess.held(path),
-      // A file added outside Obsidian may not have a DAV node or a queued error yet.
-      isReadOnly: path => this.pathAccess.denial(this.pathAccess.node(path) ? 'update' : 'create-file', path) !== undefined,
+      ...(opts.permissionAware ? {
+        isPermissionHeld: (path: string) => this.pathAccess.held(path),
+        // A file added outside Obsidian may not have a DAV node or a queued error yet.
+        isReadOnly: (path: string) => this.pathAccess.denial(this.pathAccess.node(path) ? 'update' : 'create-file', path) !== undefined,
+      } : {}),
       app: opts.app,
       localAdapter: opts.localAdapter,
       stateDB: opts.stateDB,
@@ -655,6 +663,10 @@ export class SyncEngine {
     });
   }
 
+  private usesPermissionMetadata(client: IWebDAVClient, features = this.features): boolean {
+    return this.opts.permissionAware === true && features?.isNextcloud === true && typeof client.observeAccess === 'function';
+  }
+
   private async ensureClient(): Promise<{ client: IWebDAVClient; features: NextcloudFeatures }> {
     const read = this.opts.readAppPassword;
     const password = read ? read() : null;
@@ -666,7 +678,7 @@ export class SyncEngine {
     const rebuild = !!read && !!this.client && password !== this.connectedPassword;
     if (!this.client || !this.features || rebuild) {
       const { client: rawClient, features } = await this.opts.webdavFactory.createClient();
-      const client = features.isNextcloud && 'observeAccess' in rawClient
+      const client = this.usesPermissionMetadata(rawClient, features)
         ? protectRemoteWrites(rawClient, this.pathAccess, (source, destination) => this.pendingFileRenames.list()
           .some(rename => rename.source === source && rename.destination === destination && rename.scope === this.fileRenameScope()))
         : rawClient;
@@ -923,22 +935,27 @@ export class SyncEngine {
       // Connect INSIDE the try: if ensureClient() threw or hung outside it, the finally that clears `running` would be
       // skipped and the engine would balk forever as "already running".
       void this.opts.logger?.log('sync: connecting (ensureClient)');
-      await this.ensureClient();
+      const { client } = await this.ensureClient();
       this.plugins.begin(manual ? 'manual' : 'automatic');
       this.invalidateRootEtagOnScopeChange();
       // A permissions-only change on Nextcloud can leave the vault root ETag untouched.
-      if (refreshRemote) this.opts.stateDB.setRemoteRootEtag(null);
+      const firstAccessListing = this.usesPermissionMetadata(client) && !this.hasObservedPermissionRoot;
+      const freshListing = refreshRemote || firstAccessListing;
+      if (freshListing) this.opts.stateDB.setRemoteRootEtag(null);
       this.syncProgress = { processed: 0, total: 0 };
       this.opts.statusBar.setStatus('syncing', { automatic: !manual });
 
       const canMoveFolder = (move: PendingFolderMove): boolean => !this.isCreationDeferred(move.destination)
         && !this.pathAccess.held(move.source) && !this.pathAccess.held(move.destination)
         && (!move.unconfirmedCreate || move.source === move.destination);
-      if (this.pendingFolderMoves.list().some(canMoveFolder)) {
-        await assertTrackedParentReadable(this.client!, this.opts.stateDB, '');
-        await this.pendingFolderMoves.retry(this.client!, canMoveFolder);
+      // On opt-in, establish the first permissions baseline before replaying any queued moves.
+      if (!firstAccessListing) {
+        if (this.pendingFolderMoves.list().some(canMoveFolder)) {
+          await assertTrackedParentReadable(client, this.opts.stateDB, '');
+          await this.pendingFolderMoves.retry(client, canMoveFolder);
+        }
+        if (this.pendingFileRenames.list().length) await this.retryPendingFileRenames(client);
       }
-      if (this.pendingFileRenames.list().length) await this.retryPendingFileRenames(this.client!);
       const isFirstSync = !this.opts.stateDB.getSyncToken()
         && this.opts.stateDB.getAllFiles().length === 0 && this.opts.stateDB.getAllDirs().length === 0
         && !(this.client?.requireExistingVaultRoot && this.opts.stateDB.hasObservedRemoteRoot());
@@ -946,7 +963,7 @@ export class SyncEngine {
       if (isFirstSync) {
         await this.initialSync(summary);
       } else {
-        await this.incrementalSync(summary, refreshRemote, verifyLocalContent);
+        await this.incrementalSync(summary, freshListing, verifyLocalContent);
       }
       if (this.deferredRemoteThisRun) this.opts.stateDB.setSyncToken(null);
       completed = !this.cancelled;
@@ -1508,6 +1525,7 @@ export class SyncEngine {
   }
 
   private async withMirrorAccess<T>(operation: () => Promise<T>): Promise<T> {
+    if (!this.opts.permissionAware) return operation();
     // Mirror reads permissions while ordinary sync is paused. A later stop also cancels this observation.
     this.observingMirrorAccess = true;
     try { return await operation(); }
@@ -1562,6 +1580,7 @@ export class SyncEngine {
   }
 
   private withPermissionResolution<T>(operation: (client: IWebDAVClient, current: () => boolean) => Promise<T>): Promise<T> {
+    if (!this.opts.permissionAware) return Promise.reject(new Error('Nextcloud permission awareness is disabled.'));
     const scope = this.fileRenameScope();
     return this.activityGate.runExclusive(async () => {
       const { client } = await this.ensureClient();
@@ -1848,7 +1867,8 @@ export class SyncEngine {
     let tokenDeleted: string[] = [];
     let tokenPaths: Set<string> | undefined;
 
-    const existingToken = refreshRemote ? null : this.opts.stateDB.getSyncToken();
+    // REPORT entries cannot establish effective rights or distinguish a hidden path from a deletion.
+    const existingToken = refreshRemote || this.usesPermissionMetadata(client) ? null : this.opts.stateDB.getSyncToken();
     // A missing vault folder can surface from any listing call below, including the token-expired fallback, hence one guard
     // around both. Nextcloud answers the token REPORT with 415 (docs/spec.md §18), so that branch is unreachable there.
     try {

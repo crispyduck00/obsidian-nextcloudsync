@@ -46,6 +46,7 @@ interface WorldInput {
   trackLocal?: boolean;
   // Seed one unrelated tracked note so the StateDB is non-empty and the engine runs incrementalSync.
   incremental: boolean;
+  permissionAware?: boolean;
 }
 
 async function remoteInfo(path: string, e: Entry): Promise<RemoteFileInfo> {
@@ -136,6 +137,7 @@ async function buildWorld(input: WorldInput) {
     app, settings, localAdapter, stateDB,
     statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() },
     webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
+    permissionAware: input.permissionAware,
     pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
   } as never);
   const sync = async (): Promise<void> => { await engine.syncManual({ manual: true }); await stateDB.flush(); };
@@ -151,7 +153,7 @@ it('keeps a local plugin draft when a newer remote bundle is read-only', async (
   const { engine, stateDB, sync, vault, writes } = await buildWorld({
     local: CODE.map(name => entryOf(name, '1.0.0', OLD_MTIME)),
     remote: CODE.map(name => entryOf(name, '2.0.0', NEW_MTIME)),
-    incremental: true, trackLocal: true,
+    incremental: true, trackLocal: true, permissionAware: true,
   });
   vault.set(path, { body: 'Local draft', mtime: NEW_MTIME });
   engine.pathAccess.observe([{ path, fileId: `fid-${path}`, directory: false, permissions: 'G' }]);

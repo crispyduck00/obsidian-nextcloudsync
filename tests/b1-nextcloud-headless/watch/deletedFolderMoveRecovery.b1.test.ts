@@ -62,7 +62,7 @@ describeLive('Recovery of an already deleted folder move against Nextcloud', get
       await writer.uploadFile('Source/note.md', textBuf('test note'));
       await writer.uploadFile('Keep.md', textBuf('unrelated note'));
       const keepId = (await writer.statFile('Keep.md'))?.fileId;
-      const device = makeDevice(env, ws.remoteBase, 'deleted-move-recovery');
+      const device = makeDevice(env, ws.remoteBase, 'deleted-move-recovery', { permissionAware: true });
       await device.sync();
       device.vault.seedFolder('Target');
       await device.vault.adapter.rename('Source/note.md', 'Target/note.md');

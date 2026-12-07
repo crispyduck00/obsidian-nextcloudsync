@@ -936,6 +936,7 @@ export default class ObsidianNextcloudsync extends Plugin {
   async loadSettings(): Promise<void> {
     const saved = (await this.loadData() ?? {}) as Partial<DavSyncSettings>;
     this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
+    this.settings.permissionAware = saved.permissionAware === true;
     const watchDelay = this.settings.watchDebounceSeconds;
     this.settings.watchDebounceSeconds = Number.isFinite(watchDelay)
       ? Math.max(0, Math.min(SLIDER_LIMITS.watchDebounce.max, watchDelay))
@@ -1034,6 +1035,7 @@ export default class ObsidianNextcloudsync extends Plugin {
 
   private async doInitSyncEngine(): Promise<void> {
     this.teardownSyncEngine();
+    const permissionAware = this.settings.permissionAware === true;
 
     const { StateDB } = await import('./data/StateDB');
     const { MergeBaseStore } = await import('./data/MergeBaseStore');
@@ -1042,7 +1044,7 @@ export default class ObsidianNextcloudsync extends Plugin {
     const { NoticeStatusBar } = await import('./ui/NoticeStatusBar');
     const { NullStatusBar } = await import('./ui/NullStatusBar');
     const { MobileSyncStatusItem } = await import('./ui/MobileSyncStatusItem');
-    const { ReadOnlyVault } = await import('./ui/ReadOnlyVault');
+    const ReadOnlyVault = permissionAware ? (await import('./ui/ReadOnlyVault')).ReadOnlyVault : undefined;
     const { WebDAVFactory } = await import('./network/WebDAVFactory');
     const { loadAppPassword } = await import('./settings/SettingTab');
     if (this.unloading) return;
@@ -1095,6 +1097,7 @@ export default class ObsidianNextcloudsync extends Plugin {
 
     this.syncEngine = new SyncEngine({
       isInitialSyncPending: () => stateDB.isInitialSyncPending(),
+      permissionAware,
       app: this.app,
       settings: this.settings,
       localAdapter,
@@ -1126,13 +1129,13 @@ export default class ObsidianNextcloudsync extends Plugin {
       logger: this.logger,
       isRemoteMirrorOpen: () => this.mirrorInProgress,
       onTeamMountDiscovered: () => this.pushSyncScheduler?.teamMountDiscovered(),
-      onPathAccessChange: () => {
+      onPathAccessChange: ReadOnlyVault ? () => {
         const access = this.syncEngine?.pathAccess;
         if (!access) return;
         if (access.hasMetadata()) this.readOnlyVault ??= new ReadOnlyVault(this.app, access);
         this.readOnlyVault?.schedule();
         androidStatus?.setPermissionIssueCount(access.pending().length + access.unavailablePaths().length);
-      },
+      } : undefined,
       onFeatures: (features) => {
         // Lets the settings screen recommend an upgrade; persisted only on change.
         if (features.version && features.version !== this.settings.lastKnownServerVersion) {
@@ -1141,7 +1144,7 @@ export default class ObsidianNextcloudsync extends Plugin {
         }
       },
     });
-    if (this.syncEngine.pathAccess.hasMetadata()) {
+    if (ReadOnlyVault && this.syncEngine.pathAccess.hasMetadata()) {
       this.readOnlyVault = new ReadOnlyVault(this.app, this.syncEngine.pathAccess);
       androidStatus?.setPermissionIssueCount(this.syncEngine.pathAccess.pending().length + this.syncEngine.pathAccess.unavailablePaths().length);
     }
@@ -1161,7 +1164,7 @@ export default class ObsidianNextcloudsync extends Plugin {
       const delayMs = this.settings.startupSyncDelaySeconds * 1000;
       const engine = this.syncEngine;
       window.setTimeout(() => {
-        if (!this.unloading && this.syncEngine === engine) void engine.syncManual({ refreshRemote: true });
+        if (!this.unloading && this.syncEngine === engine) void engine.syncManual(permissionAware ? { refreshRemote: true } : undefined);
       }, delayMs);
     }
   }

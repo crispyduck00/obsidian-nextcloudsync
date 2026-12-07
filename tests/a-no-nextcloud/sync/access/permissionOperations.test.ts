@@ -1,6 +1,8 @@
 import { LocalAdapter } from '../../../../src/data/LocalAdapter';
 import { StateDB } from '../../../../src/data/StateDB';
 import { SyncEngine } from '../../../../src/sync/SyncEngine';
+import type { AccessObserver } from '../../../../src/sync/access/PathAccess';
+import { computeSyncScopeFingerprint } from '../../../../src/sync/plugins/scopeFingerprint';
 import { DEFAULT_SETTINGS, type RemoteFileInfo } from '../../../../src/types';
 import { sha256 } from '../../../../src/util/hash';
 import { FakeVault } from '../../../b1-nextcloud-headless/support/fakeVault';
@@ -22,6 +24,7 @@ async function fixture() {
   });
   let credential = 'initial';
   const onPathAccessChange = jest.fn();
+  const settings = { ...DEFAULT_SETTINGS };
   const remote: RemoteFileInfo = {
     path, fileId: 'note', checksum: await sha256(bytes('next')), etag: 'current',
     size: 4, lastModified: 2, permissions: 'G',
@@ -32,22 +35,67 @@ async function fixture() {
     getDirectories: jest.fn(async () => [{ path: 'Team', fileId: 'team' }]),
     recalcChecksum: jest.fn(async () => remote.checksum),
     downloadFile: jest.fn(async (_path: string) => bytes('next')),
+    observeAccess: jest.fn((_observer: AccessObserver) => undefined),
+    getRootEtag: jest.fn(async () => 'same-root'),
+    getSyncToken: jest.fn(async () => null),
+    getChanges: jest.fn(),
+    inspectDirectory: jest.fn(async () => ({ protected: false, fileId: 'root' })),
   };
-  const engine = new SyncEngine({
-    app: vault.app, settings: { ...DEFAULT_SETTINGS }, localAdapter, stateDB,
+  const makeEngine = (permissionAware?: boolean) => new SyncEngine({
+    app: vault.app, settings, localAdapter, stateDB,
     statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() },
     readAppPassword: () => credential,
-    onPathAccessChange,
+    onPathAccessChange, permissionAware,
     webdavFactory: { createClient: async () => ({ client, features: { isNextcloud: true } }) },
     pluginDir, configDir: '.obsidian',
   } as never);
+  const engine = makeEngine(true);
   engine.pathAccess.observe([{ path, fileId: 'note', directory: false, permissions: 'G' }]);
   return {
-    engine, client, vault, stateDB, localHash, onPathAccessChange,
+    engine, makeEngine, client, vault, stateDB, settings, localHash, onPathAccessChange,
     changeCredential: () => { credential = 'replacement'; },
     close: async () => { localAdapter.dispose(); await stateDB.flush(); },
   };
 }
+
+it('keeps the RC26 Mirror behavior with permission awareness off even when a snapshot exists', async () => {
+  const { engine, makeEngine, client, stateDB, onPathAccessChange, close } = await fixture();
+  try {
+    const issue = { path, action: 'update', reason: 'read-only' } as const;
+    engine.pathAccess.record(issue);
+    const snapshot = stateDB.snapshot().pathAccess;
+    onPathAccessChange.mockClear();
+    const regular = makeEngine();
+    const plan = await regular.planRemoteMirror();
+    expect(plan.downloads.map(entry => entry.path)).toEqual([path]);
+    expect((await regular.applyRemoteMirror(plan)).downloaded).toBe(1);
+    expect(client.observeAccess).not.toHaveBeenCalled();
+    expect(client.getFiles).toHaveBeenCalledTimes(1);
+    expect(onPathAccessChange).not.toHaveBeenCalled();
+    expect(stateDB.snapshot().pathAccess).toEqual(snapshot);
+    expect(regular.getStatusReport().permissionIssues).toEqual([]);
+    await expect(regular.discardPermissionDraft(issue)).rejects.toThrow('permission awareness is disabled');
+  } finally { await close(); }
+});
+
+it('establishes permissions from a full listing despite an existing root ETag and REPORT token', async () => {
+  const { engine, client, stateDB, settings, localHash, close } = await fixture();
+  try {
+    stateDB.setRemoteRootEtag('same-root');
+    stateDB.setSyncScopeFingerprint(computeSyncScopeFingerprint(settings));
+    stateDB.setSyncToken('legacy-token');
+    client.getFiles.mockImplementationOnce(async () => {
+      client.observeAccess.mock.calls[0]?.[0].observe([{ path, fileId: 'note', directory: false, permissions: 'G' }], '');
+      return [{ ...await client.statFile(), etag: 'original', checksum: localHash }];
+    });
+    await engine.syncManual();
+    expect(client.observeAccess).toHaveBeenCalledTimes(1);
+    expect(client.getChanges).not.toHaveBeenCalled();
+    expect(client.getFiles).toHaveBeenCalledTimes(1);
+    expect(engine.pathAccess.readOnly(path)).toBe(true);
+    expect(Object.values(stateDB.snapshot().pathAccess ?? {})[0]?.rootListed).toBe(true);
+  } finally { await close(); }
+});
 
 it.each(['active', 'stopped', 'reauthenticated'])('publishes mirror permissions only for the active account (%s)', async outcome => {
   const { engine, client, stateDB, onPathAccessChange, changeCredential, close } = await fixture();

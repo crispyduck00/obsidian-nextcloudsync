@@ -268,6 +268,12 @@ function nextcloudGroup(host: SettingDefinitionsHost): SettingDefinitionGroup {
       aliases: ['push status', 'connected', 'endpoint'],
       render: (setting: Setting) => host.renderReadOnly(setting, host.clientPushStatusSummary(), 'ncs-break-all'),
     } as SettingGroupItem,
+    {
+      name: 'Respect Nextcloud permissions (experimental)',
+      desc: 'Open protected notes in Reading view and check server rights before writes and file moves. Restart Obsidian to apply. Save any blocked drafts outside the protected folder before turning this off.',
+      aliases: ['read only', 'read-only', 'sharing', 'team folder', 'ACL'],
+      control: { type: 'toggle', key: 'permissionAware' },
+    },
   ]);
 }
 

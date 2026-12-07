@@ -37,6 +37,7 @@ const BASELINE: { heading: string | null; rows: string[] }[] = [
       'Use Nextcloud client push',
       'Client Push URL override',
       'Client Push status',
+      'Respect Nextcloud permissions (experimental)',
     ],
   },
   {

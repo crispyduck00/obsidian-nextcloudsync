@@ -36,6 +36,7 @@ const URL_BASE = 'https://nc/remote.php/dav/files/alice';
 interface CapturedRequest {
   url: string;
   method?: string;
+  body?: string;
 }
 
 function requestsOfMethod(method: string): CapturedRequest[] {
@@ -148,6 +149,8 @@ describe('vault root: listing (C-1) and creation (C-2)', () => {
       mockRequestUrl.mockImplementation(() => res(207, EMPTY_ROOT_MULTISTATUS));
 
       await expect(new NextcloudClient(settings, () => 'pw', 'Vault').getFiles('')).resolves.toEqual([]);
+      expect(requestsOfMethod('PROPFIND')).toHaveLength(1);
+      expect(requestsOfMethod('PROPFIND')[0]?.body).not.toContain('<nc:is-protected/>');
     });
 
     it(`${spec('VRR-7')} StandardWebDAVClient.getFiles('') throws RemoteRootMissingError when the top-level PROPFIND is 404`, async () => {

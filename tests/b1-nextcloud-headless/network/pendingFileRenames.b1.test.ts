@@ -10,7 +10,7 @@ import { NetworkError } from '../../../src/types';
 const oldPath = 'Old.md';
 const newPath = 'New.md';
 
-async function writableShare(env: LiveEnv, withVersions = false) {
+async function writableShare(env: LiveEnv, withVersions = false, permissionAware = false) {
   const user = requireUser2(env);
   const peer = { ...env, serverUrl: user.serverUrl, username: user.username, appPassword: user.password };
   const { ws, client: owner } = await setupWorkspace(env);
@@ -29,7 +29,7 @@ async function writableShare(env: LiveEnv, withVersions = false) {
     const json = await response.json() as { ocs: { meta: { statuscode: number }; data: { id: number } } };
     expect(json.ocs.meta.statuscode).toBe(200);
     await waitForSharedFile(peer, ws.name, oldPath);
-    const device = makeDevice(peer, ws.name, 'pending-file-rename');
+    const device = makeDevice(peer, ws.name, 'pending-file-rename', { permissionAware });
     await device.sync();
     expect(device.vault.readLocal(oldPath)).toBe('original\n');
 
@@ -121,7 +121,7 @@ describeLive('Persistent file renames on Nextcloud', getEnv => {
   });
 
   it('lets a refused MOVE be cancelled by returning the local file to its original path', async () => {
-    const { owner, ws, device: d } = await writableShare(getEnv());
+    const { owner, ws, device: d } = await writableShare(getEnv(), false, true);
     try {
       const originalId = (await owner.statFile(oldPath))?.fileId;
       const move = jest.spyOn(d.client, 'moveFile').mockRejectedValueOnce(new NetworkError(403, 'test denial', 'MOVE'));
