@@ -182,10 +182,14 @@ describe('read-only Nextcloud paths in Obsidian', () => {
         const vault = app.vault;
         const getName = vault.getName;
         const previousSettings = plugin.settings;
+        // This runner reuses one Android installation. Give the recipient the fresh Nextcloud
+        // session of a second device, since Capacitor can reuse a previous user's DAV cookie.
+        const cookies = (window as any).Capacitor?.Plugins?.CapacitorCookies;
         const cleanup = async () => {
           plugin.teardownSyncEngine();
           vault.getName = getName;
           plugin.settings = previousSettings;
+          await cookies?.clearAllCookies?.();
           for (const leaf of app.workspace.getLeavesOfType('markdown')) {
             if (leaf.getViewState().state?.file === path) leaf.detach();
           }
@@ -193,6 +197,7 @@ describe('read-only Nextcloud paths in Obsidian', () => {
           if (file) await vault.delete(file);
         };
         (window as Window & { schoolB2Cleanup?: () => Promise<void> }).schoolB2Cleanup = cleanup;
+        await cookies?.clearAllCookies?.();
         vault.getName = () => scope;
         plugin.settings = {
           ...previousSettings, deviceId: scope, serverUrl: auth.serverUrl, username: auth.username, passwordSecretId: secret,
@@ -215,7 +220,8 @@ describe('read-only Nextcloud paths in Obsidian', () => {
         if (!file || pending || summary?.errorCount !== 0) {
           const exists = await vault.adapter.exists(path);
           const listed = await engine.client?.getFiles('').then(
-            (files: { path: string }[]) => files.some(item => item.path === path), () => 'failed',
+            (files: { path: string }[]) => files.some(item => item.path === path),
+            (error: { status?: number }) => Number.isInteger(error?.status) ? `HTTP ${error.status}` : 'failed',
           );
           const basic = btoa(String.fromCharCode(...new TextEncoder().encode(`${auth.username}:${auth.password}`)));
           const secrets = [auth.password, encodeURIComponent(auth.password), JSON.stringify(auth.password).slice(1, -1), secret, basic];
