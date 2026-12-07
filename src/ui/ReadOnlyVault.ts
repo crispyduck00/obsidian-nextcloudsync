@@ -53,7 +53,8 @@ export class ReadOnlyVault {
     const { vault, fileManager } = this.app;
     const update = (file: TFile) => this.assert(this.access.denial('update', file.path));
     const remove = (file: TAbstractFile) => this.assert(this.firstDenied('delete', [file]));
-    const move = (file: TAbstractFile, to: string) => this.assert(this.moveDenial(file, normalizePath(to)));
+    const move = (file: TAbstractFile, to: string, checkBacklinks = true) =>
+      this.assert(this.moveDenial(file, normalizePath(to), checkBacklinks));
     const create = (path: string, folder = false) => this.assert(this.access.denial(folder ? 'create-folder' : 'create-file', normalizePath(path)));
     this.patch(this.cleanup, vault, 'modify', next => async (file, data, opts) => { update(file); return next(file, data, opts); });
     this.patch(this.cleanup, vault, 'modifyBinary', next => async (file, data, opts) => { update(file); return next(file, data, opts); });
@@ -65,7 +66,8 @@ export class ReadOnlyVault {
     this.patch(this.cleanup, vault, 'copy', next => async (file, path) => { create(path, file instanceof TFolder); return next(file, path); });
     this.patch(this.cleanup, vault, 'delete', next => async (file, force) => { remove(file); return next(file, force); });
     this.patch(this.cleanup, vault, 'trash', next => async (file, system) => { remove(file); return next(file, system); });
-    this.patch(this.cleanup, vault, 'rename', next => async (file, to) => { move(file, to); return next(file, to); });
+    // The raw Vault API changes only the path. FileManager can rewrite links as part of the move.
+    this.patch(this.cleanup, vault, 'rename', next => async (file, to) => { move(file, to, false); return next(file, to); });
     this.patch(this.cleanup, fileManager, 'renameFile', next => async (file, to) => { move(file, to); return next(file, to); });
     this.patch(this.cleanup, fileManager, 'trashFile', next => async file => { remove(file); return next(file); });
     const prompts = fileManager as typeof fileManager & { promptForDeletion?(file: TAbstractFile): Promise<boolean> };
@@ -115,11 +117,11 @@ export class ReadOnlyVault {
     }
   }
 
-  private moveDenial(file: TAbstractFile, target: string): AccessIssue | undefined {
+  private moveDenial(file: TAbstractFile, target: string, checkBacklinks = true): AccessIssue | undefined {
     if (target === file.path) return undefined;
     const action = parentDir(file.path) === parentDir(target) ? 'rename' : 'move';
     const denied = this.access.denial(action, file.path, target, file instanceof TFolder);
-    if (denied) return denied;
+    if (denied || !checkBacklinks) return denied;
     // Obsidian updates references as part of the same rename, including links inside moved notes.
     for (const [source, links] of Object.entries(this.app.metadataCache.resolvedLinks ?? {})) {
       if (this.access.readOnly(source) && Object.keys(links).some(link => below(link, file.path)

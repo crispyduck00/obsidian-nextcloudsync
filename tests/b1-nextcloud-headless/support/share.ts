@@ -1,7 +1,7 @@
 // Share helper for the two-account tests (LK-4 / SL-1): the admin shares a file with a second user via the OCS
 // Files Sharing API so that user's client can contend with the admin's server-side lock.
 import { LiveEnv } from './env';
-import { authHeaderOf } from './clientFactory';
+import { authHeaderOf, makeClient } from './clientFactory';
 
 // Shares read/write (permissions=31); throws unless the OCS status code is 200.
 export async function shareWithUser(env: LiveEnv, ownerPath: string, shareWith: string): Promise<void> {
@@ -33,5 +33,15 @@ export async function shareWithUser(env: LiveEnv, ownerPath: string, shareWith: 
     throw new Error(
       `shareWithUser failed: HTTP ${res.status}, ocs statuscode ${String(statuscode)}: ${text.slice(0, 300)}`,
     );
+  }
+}
+
+export async function waitForSharedFile(recipient: LiveEnv, mount: string, path: string): Promise<void> {
+  // OCS can acknowledge a share before the test recipient can see it over DAV.
+  const reader = makeClient(recipient, mount);
+  const visibleBy = Date.now() + 5_000;
+  while (!await reader.statFile(path)) {
+    if (Date.now() >= visibleBy) throw new Error('The test share did not become visible through DAV.');
+    await new Promise(resolve => setTimeout(resolve, 200));
   }
 }

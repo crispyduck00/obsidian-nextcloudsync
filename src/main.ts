@@ -704,7 +704,7 @@ export default class ObsidianNextcloudsync extends Plugin {
           const confirmed = await confirmModal(this.app, {
             title: issue.action === 'create-file' ? 'Trash local draft' : 'Use the current Nextcloud copy',
             message: issue.action === 'create-file'
-              ? 'Move the local draft to the vault trash if Nextcloud confirms the name is unused?'
+              ? 'Move the local draft to the vault trash if Nextcloud reports no visible item at this path?'
               : 'Replace the local draft with the current version of the same file on Nextcloud?',
             cta: issue.action === 'create-file' ? 'Move to trash' : 'Use server copy',
             destructive: true,

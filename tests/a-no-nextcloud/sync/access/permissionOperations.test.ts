@@ -21,6 +21,7 @@ async function fixture() {
     isConflicted: false, remoteEtag: 'original',
   });
   let credential = 'initial';
+  const onPathAccessChange = jest.fn();
   const remote: RemoteFileInfo = {
     path, fileId: 'note', checksum: await sha256(bytes('next')), etag: 'current',
     size: 4, lastModified: 2, permissions: 'G',
@@ -36,16 +37,37 @@ async function fixture() {
     app: vault.app, settings: { ...DEFAULT_SETTINGS }, localAdapter, stateDB,
     statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() },
     readAppPassword: () => credential,
+    onPathAccessChange,
     webdavFactory: { createClient: async () => ({ client, features: { isNextcloud: true } }) },
     pluginDir, configDir: '.obsidian',
   } as never);
   engine.pathAccess.observe([{ path, fileId: 'note', directory: false, permissions: 'G' }]);
   return {
-    engine, client, vault, stateDB, localHash,
+    engine, client, vault, stateDB, localHash, onPathAccessChange,
     changeCredential: () => { credential = 'replacement'; },
     close: async () => { localAdapter.dispose(); await stateDB.flush(); },
   };
 }
+
+it.each(['active', 'stopped', 'reauthenticated'])('publishes mirror permissions only for the active account (%s)', async outcome => {
+  const { engine, client, stateDB, onPathAccessChange, changeCredential, close } = await fixture();
+  try {
+    await engine.abortAndWait();
+    onPathAccessChange.mockClear();
+    client.getFiles.mockImplementationOnce(async () => {
+      if (outcome === 'stopped') engine.requestStop();
+      if (outcome === 'reauthenticated') changeCredential();
+      engine.pathAccess.observe([{ path, fileId: 'note', directory: false, permissions: 'GWDNV' }], '');
+      return [await client.statFile()];
+    });
+
+    const plan = await engine.planRemoteMirror();
+    expect(plan.ok).toBe(true);
+    expect(Object.values(stateDB.snapshot().pathAccess ?? {})[0]?.nodes.find(node => node.path === path)?.permissions)
+      .toBe(outcome === 'active' ? 'GWDNV' : 'G');
+    expect(onPathAccessChange).toHaveBeenCalledTimes(outcome === 'active' ? 1 : 0);
+  } finally { await close(); }
+});
 
 it('preserves a same-size, same-mtime edit made during a read-only mirror download', async () => {
   const { engine, client, vault, stateDB, localHash, close } = await fixture();

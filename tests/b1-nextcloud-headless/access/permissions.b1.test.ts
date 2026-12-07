@@ -7,6 +7,7 @@ import { describeLive, requireUser2 } from '../support/env';
 import type { LiveEnv } from '../support/env';
 import { decodeBuf, textBuf } from '../support/helpers';
 import { recordRequests } from '../support/requestRecorder';
+import { waitForSharedFile } from '../support/share';
 
 // The lab runner supplies a local OCC wrapper scoped to a disposable server and its ACL-enabled mount.
 const acl = process.env.NEXTCLOUD_TEST_ACL_COMMAND;
@@ -300,6 +301,40 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
     }
   });
 
+  personalIt('keeps a local draft when its path is occupied by a newly visible server directory', async () => {
+    const ownerEnv = getEnv();
+    const viewerEnv = viewerOf(ownerEnv);
+    const owner = makeClient(ownerEnv, root!);
+    const shares = sharesOf(ownerEnv);
+    const folder = 'draft-namespace-' + Date.now();
+    const file = 'Draft.md';
+    let shareId: string | undefined;
+    try {
+      await owner.createVaultRoot();
+      await owner.uploadFile(`${folder}/Shared.md`, textBuf('Shared read-only\n'));
+      shareId = await shares.add('/' + root! + '/' + folder, viewerEnv.username);
+      await waitForSharedFile(viewerEnv, folder, 'Shared.md');
+      const reader = makeClient(viewerEnv, folder);
+      const device = makeDevice(viewerEnv, folder, folder);
+      await device.engine.syncManual({ manual: true, refreshRemote: true });
+      await device.vault.adapter.write(file, 'Unsynced draft\n');
+      await device.engine.syncManual({ manual: true, refreshRemote: true });
+      const issue = device.engine.pathAccess.issue(file);
+      expect(issue).toMatchObject({ action: 'create-file', reason: 'read-only' });
+
+      await owner.createDirectory(`${folder}/${file}`);
+      expect(await reader.inspectDirectory(file)).not.toBeNull();
+      const outcome = await device.engine.discardPermissionDraft(issue!).catch(error => error as unknown);
+      expect(device.vault.readLocal(file)).toBe('Unsynced draft\n');
+      expect(device.vault.isTrashed(file)).toBe(false);
+      expect(device.engine.pathAccess.issue(file)).toBe(issue);
+      expect(outcome).toBeInstanceOf(Error);
+    } finally {
+      if (shareId) await shares.remove(shareId).catch(() => undefined);
+      await owner.deleteCollection(folder).catch(() => undefined);
+    }
+  });
+
   liveIt('keeps an unsynced draft through Mirror and lets an explicit trash action remove it', async () => {
     const ownerEnv = getEnv();
     const viewerEnv = viewerOf(ownerEnv);
@@ -312,15 +347,20 @@ describeLive('Nextcloud access with a real Team Folder and two accounts', getEnv
     try {
       await owner.uploadFile(writable, textBuf('Visible to the viewer\n'));
       await run(acl!, [leaf, viewerEnv.username, '-create', '-write', '-delete']);
-      await run(acl!, [leaf + '/Nested/Editable.md', viewerEnv.username, '+write']);
       await device.vault.adapter.write(draft, 'Unsynced local draft\n');
 
+      await device.engine.abortAndWait();
       const plan = await device.engine.planRemoteMirror();
       expect(plan.ok).toBe(true);
       expect(plan.deleteFiles).not.toContain(draft);
+      expect(device.engine.pathAccess.readOnly(writable)).toBe(true);
+      await run(acl!, [leaf + '/Nested/Editable.md', viewerEnv.username, '+write']);
       await device.engine.applyRemoteMirror(plan);
       expect(device.vault.readLocal(draft)).toBe('Unsynced local draft\n');
       expect(device.engine.pathAccess.readOnly(writable)).toBe(false);
+      const restarted = await restartDevice(viewerEnv, root!, device);
+      expect(restarted.engine.pathAccess.denial('create-file', draft)).toMatchObject({ reason: 'read-only' });
+      expect(restarted.engine.pathAccess.readOnly(writable)).toBe(false);
       await device.vault.adapter.write(writable, 'Nested edit from viewer\n');
       await device.engine.syncManual({ manual: true, refreshRemote: true });
       expect(decodeBuf(await owner.downloadFile(writable))).toBe('Nested edit from viewer\n');
