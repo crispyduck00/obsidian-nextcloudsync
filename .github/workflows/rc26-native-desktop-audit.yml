@@ -1,0 +1,15 @@
+name: RC26 native desktop audit
+on:
+  push:
+    branches: [validation/rc26-desktop-audit]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash tests/docker/run.sh b2
