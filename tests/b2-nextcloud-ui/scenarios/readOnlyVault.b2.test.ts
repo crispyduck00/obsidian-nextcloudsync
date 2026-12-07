@@ -15,12 +15,12 @@ function authorization(account: Account): string {
   return 'Basic ' + Buffer.from(`${account.username}:${account.password}`).toString('base64');
 }
 
-async function dav(account: Account, method: string, path: string, body?: string): Promise<Response> {
+async function dav(account: Account, method: string, path: string, body?: string, depth = '0'): Promise<Response> {
   const url = `${account.serverUrl.replace(/\/+$/, '')}/${path.split('/').map(encodeURIComponent).join('/')}`;
   return fetch(url, {
     method, body,
     headers: {
-      Authorization: authorization(account), ...(method === 'PROPFIND' ? { Depth: '0', 'Content-Type': 'application/xml' } : {}),
+      Authorization: authorization(account), ...(method === 'PROPFIND' ? { Depth: depth, 'Content-Type': 'application/xml' } : {}),
     },
   });
 }
@@ -42,16 +42,19 @@ async function shares<T>(owner: Account, method: string, shareId?: string, param
   return payload.ocs?.data as T;
 }
 
-async function waitForShareRights(recipient: Account, path: string, writable: boolean): Promise<string> {
-  // OCS can acknowledge a share change before DAV exposes it to the recipient.
+async function waitForShareRights(recipient: Account, mount: string, note: string, writable: boolean): Promise<string> {
+  // OCS can acknowledge a share change before it appears in the recipient's recursive listing.
   const body = '<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/><oc:permissions/></d:prop></d:propfind>';
   const deadline = Date.now() + 5_000;
+  const suffix = `/${encodeURIComponent(mount)}/${encodeURIComponent(note)}`;
   for (;;) {
-    const res = await dav(recipient, 'PROPFIND', path, body);
+    const res = await dav(recipient, 'PROPFIND', mount, body, 'infinity');
     const xml = await res.text();
     if (res.status === 207) {
       const doc = new DOMParser().parseFromString(xml, 'application/xml');
-      const property = (name: string) => doc.getElementsByTagNameNS('http://owncloud.org/ns', name).item(0)?.textContent;
+      const file = Array.from(doc.getElementsByTagNameNS('DAV:', 'response')).find(response =>
+        response.getElementsByTagNameNS('DAV:', 'href').item(0)?.textContent?.endsWith(suffix));
+      const property = (name: string) => file?.getElementsByTagNameNS('http://owncloud.org/ns', name).item(0)?.textContent;
       const fileId = property('fileid');
       const permission = property('permissions');
       if (fileId && permission?.includes('G') && permission.includes('W') === writable) return fileId;
@@ -173,7 +176,7 @@ describe('read-only Nextcloud paths in Obsidian', () => {
       const recipientAtMount = { ...recipient,
         serverUrl: [recipient.serverUrl.replace(/\/+$/, ''), ...mountParts.map(encodeURIComponent)].join('/') + '/',
       };
-      const sharedFileId = await waitForShareRights(recipientAtMount, `${root}/${note}`, true);
+      const sharedFileId = await waitForShareRights(recipientAtMount, root, note, true);
       const initial = await browser.executeObsidian(async ({ app }, scope, path, auth, secret) => {
         const plugin = (app as any).plugins.plugins['nextcloud-sync'];
         const vault = app.vault;
@@ -206,11 +209,14 @@ describe('read-only Nextcloud paths in Obsidian', () => {
           await new Promise(resolve => setTimeout(resolve, 50));
           file = vault.getFileByPath(path);
         }
-        if (!file) {
-          const engine = plugin.syncEngine;
-          const summary = engine.getLastSessionSummary();
-          const initial = engine.opts.stateDB.isInitialSyncPending();
+        const engine = plugin.syncEngine;
+        const summary = engine.getLastSessionSummary();
+        const pending = engine.opts.stateDB.isInitialSyncPending();
+        if (!file || pending || summary?.errorCount !== 0) {
           const exists = await vault.adapter.exists(path);
+          const listed = await engine.client?.getFiles('').then(
+            (files: { path: string }[]) => files.some(item => item.path === path), () => 'failed',
+          );
           const basic = btoa(String.fromCharCode(...new TextEncoder().encode(`${auth.username}:${auth.password}`)));
           const secrets = [auth.password, encodeURIComponent(auth.password), JSON.stringify(auth.password).slice(1, -1), secret, basic];
           const sanitize = (value: string) => secrets.filter(Boolean).reduce((text, item) => text.replaceAll(item, '[redacted]'), value)
@@ -218,22 +224,25 @@ describe('read-only Nextcloud paths in Obsidian', () => {
           const detail = (summary?.errors ?? []).slice(0, 3).map((error: { path: string; message: string }) => ({
             path: sanitize(error.path ?? ''), message: sanitize(error.message ?? ''),
           }));
-          throw new Error(`The recipient could not sync the shared note. Sync summary present: ${!!summary}. `
+          return { failure: `The recipient could not sync the shared note. Sync summary present: ${!!summary}. `
             + `Downloaded: ${summary?.downloadedCount ?? 0}. Errors: ${summary?.errorCount ?? 0}. `
-            + `Initial sync pending: ${initial}. Network blocked: ${!engine.canRunWatchSync()}. On disk: ${exists}. `
-            + `Details: ${JSON.stringify(detail)}.`);
+            + `Initial sync pending: ${pending}. Network blocked: ${!engine.canRunWatchSync()}. On disk: ${exists}. `
+            + `Listed remotely: ${listed}. Fixture vault name: ${vault.getName() === scope}. `
+            + `Details: ${JSON.stringify(detail)}.` };
         }
         const leaf = app.workspace.getLeaf(false);
         await leaf.openFile(file, { state: { mode: 'source' } });
         return { body: await vault.read(file), mode: (leaf.view as any).getMode(),
           permissions: plugin.syncEngine.pathAccess.node(path)?.permissions };
       }, root, note, recipientAtMount, secretId);
+      // Throw outside executeObsidian so WebDriver does not rerun the stateful setup on failure.
+      if (initial.failure) throw new Error(initial.failure);
       expect(initial.body).toBe('Owner version\n');
       expect(initial.mode).toBe('source');
       expect(initial.permissions).toContain('W');
 
       await shares(owner, 'PUT', shareId, { permissions: '1' });
-      expect(await waitForShareRights(recipientAtMount, `${root}/${note}`, false)).toBe(sharedFileId);
+      expect(await waitForShareRights(recipientAtMount, root, note, false)).toBe(sharedFileId);
       const blocked = await browser.executeObsidian(async ({ app }, path) => {
         const plugin = (app as any).plugins.plugins['nextcloud-sync'];
         const note = app.vault.getFileByPath(path)!;
@@ -258,7 +267,7 @@ describe('read-only Nextcloud paths in Obsidian', () => {
       expect(await (await dav(owner, 'GET', `${root}/${note}`)).text()).toBe('Owner version\n');
 
       await shares(owner, 'PUT', shareId, { permissions: '15' });
-      expect(await waitForShareRights(recipientAtMount, `${root}/${note}`, true)).toBe(sharedFileId);
+      expect(await waitForShareRights(recipientAtMount, root, note, true)).toBe(sharedFileId);
       const hold = await browser.executeObsidian(async ({ app }, path) => {
         const plugin = (app as any).plugins.plugins['nextcloud-sync'];
         await plugin.runSyncNow();

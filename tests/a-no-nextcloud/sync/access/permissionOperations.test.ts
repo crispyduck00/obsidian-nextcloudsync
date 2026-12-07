@@ -3,7 +3,7 @@ import { StateDB } from '../../../../src/data/StateDB';
 import { SyncEngine } from '../../../../src/sync/SyncEngine';
 import type { AccessObserver } from '../../../../src/sync/access/PathAccess';
 import { computeSyncScopeFingerprint } from '../../../../src/sync/plugins/scopeFingerprint';
-import { DEFAULT_SETTINGS, type RemoteFileInfo } from '../../../../src/types';
+import { DEFAULT_SETTINGS, NetworkError, type RemoteFileInfo } from '../../../../src/types';
 import { sha256 } from '../../../../src/util/hash';
 import { FakeVault } from '../../../b1-nextcloud-headless/support/fakeVault';
 
@@ -35,14 +35,16 @@ async function fixture() {
     getDirectories: jest.fn(async () => [{ path: 'Team', fileId: 'team' }]),
     recalcChecksum: jest.fn(async () => remote.checksum),
     downloadFile: jest.fn(async (_path: string) => bytes('next')),
+    uploadFile: jest.fn(async () => { throw new NetworkError(403, '', 'PUT'); }),
     observeAccess: jest.fn((_observer: AccessObserver) => undefined),
     getRootEtag: jest.fn(async () => 'same-root'),
     getSyncToken: jest.fn(async () => null),
     getChanges: jest.fn(),
     inspectDirectory: jest.fn(async () => ({ protected: false, fileId: 'root' })),
   };
-  const makeEngine = (permissionAware?: boolean) => new SyncEngine({
+  const makeEngine = (permissionAware?: boolean, gateInitialSync = false) => new SyncEngine({
     app: vault.app, settings, localAdapter, stateDB,
+    isInitialSyncPending: () => gateInitialSync && stateDB.isInitialSyncPending(),
     statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() },
     readAppPassword: () => credential,
     onPathAccessChange, permissionAware,
@@ -94,6 +96,33 @@ it('establishes permissions from a full listing despite an existing root ETag an
     expect(client.getFiles).toHaveBeenCalledTimes(1);
     expect(engine.pathAccess.readOnly(path)).toBe(true);
     expect(Object.values(stateDB.snapshot().pathAccess ?? {})[0]?.rootListed).toBe(true);
+  } finally { await close(); }
+});
+
+it('downloads a shared note while keeping a local file whose first upload was refused', async () => {
+  const { makeEngine, client, vault, stateDB, close } = await fixture();
+  try {
+    await vault.adapter.remove(path);
+    stateDB.deleteFile(path);
+    const localOnly = 'Local draft.md';
+    vault.seedLocal(localOnly, 'Keep these bytes');
+    const engine = makeEngine(true, true);
+    client.getFiles.mockImplementationOnce(async () => {
+      client.observeAccess.mock.calls[0]?.[0].observe([
+        { path: '', fileId: 'root', directory: true, permissions: 'GCK' },
+        { path, fileId: 'note', directory: false, permissions: 'G' },
+      ], '');
+      return [await client.statFile()];
+    });
+
+    await engine.syncManual({ manual: true });
+
+    expect(client.uploadFile).toHaveBeenCalledTimes(1);
+    expect(vault.readLocal(path)).toBe('next');
+    expect(vault.readLocal(localOnly)).toBe('Keep these bytes');
+    expect(engine.getLastSessionSummary()).toMatchObject({ downloadedCount: 1, errorCount: 1 });
+    expect(engine.pathAccess.issue(localOnly)).toMatchObject({ action: 'create-file', reason: 'refused' });
+    expect(stateDB.isInitialSyncPending()).toBe(true);
   } finally { await close(); }
 });
 
