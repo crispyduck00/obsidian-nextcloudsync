@@ -194,13 +194,27 @@ describe('read-only Nextcloud paths in Obsidian', () => {
         plugin.settings = {
           ...previousSettings, deviceId: scope, serverUrl: auth.serverUrl, username: auth.username, passwordSecretId: secret,
           startupSyncDelaySeconds: 0, syncIntervalMinutes: 0, watchOnChangeEnabled: false, useClientPush: false,
-          permissionAware: true, syncConfigFolder: false,
+          permissionAware: true, syncConfigFolder: false, syncOnWifiOnly: false,
         };
         app.secretStorage.setSecret(secret, auth.password);
         await plugin.initSyncEngine();
         await plugin.runSyncNow();
-        const file = vault.getFileByPath(path);
-        if (!file) throw new Error('The recipient could not sync the shared note.');
+        // Android can notify Obsidian of the adapter write after the sync has returned.
+        const deadline = Date.now() + 3_000;
+        let file = vault.getFileByPath(path);
+        while (!file && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+          file = vault.getFileByPath(path);
+        }
+        if (!file) {
+          const engine = plugin.syncEngine;
+          const summary = engine.getLastSessionSummary();
+          const initial = engine.opts.stateDB.isInitialSyncPending();
+          const exists = await vault.adapter.exists(path);
+          throw new Error(`The recipient could not sync the shared note. Sync summary present: ${!!summary}. `
+            + `Downloaded: ${summary?.downloadedCount ?? 0}. Errors: ${summary?.errorCount ?? 0}. `
+            + `Initial sync pending: ${initial}. Network blocked: ${!engine.canRunWatchSync()}. On disk: ${exists}.`);
+        }
         const leaf = app.workspace.getLeaf(false);
         await leaf.openFile(file, { state: { mode: 'source' } });
         return { body: await vault.read(file), mode: (leaf.view as any).getMode(),

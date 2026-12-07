@@ -2,6 +2,7 @@ name: School permissions alpha acceptance
 on:
   push:
     branches: [validation/school-permissions-alpha]
+    paths-ignore: ['docs/**']
 permissions:
   contents: read
 jobs:

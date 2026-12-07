@@ -24,3 +24,9 @@ Keep the shares inside the Nextcloud folder that FNS uses for the recipient's te
 Verify an individual reader share and a writable sibling in a Team Folder with two separate accounts. Check rights changes before a file write, a received owner update, an unmatched local draft, account switch/restart, Mirror during a rights change, pending moves and read-only mounts. Verify notes and link bytes after a denied action and confirm that the attempt created no outgoing mutation. Run the existing writable-vault, Watch, Client Push and plain WebDAV checks with the feature off.
 
 For native clients, cover Android and desktop separately. Test the four add-ons with the actual versions and settings before enabling their structural automation in a mixed vault. Use a duplicate filename, a relative attachment, a Folder Note and a delayed frontmatter save. The runtime guards and the server's rights apply independently of those add-on settings.
+
+## Server and development checks
+
+- 3,962 unit cases passed, with six existing skips. Type checks, lint, Secretlint and two matching production builds passed. One path-identity test fixture needed the same connection result as the engine uses in production. Its assertions and product behavior are unchanged.
+- All ten live permission cases passed on Nextcloud 35.0.2.2 with Group Folders 23.0.3. The full server run plus targeted repetitions covered 375 distinct passing cases and 15 existing skips. The first run had a delayed share, a Push timeout and an unreachable-host test that the proxy turned into an HTTP response. The two timing cases passed on isolated replay. The unreachable-host case reproduced on regular RC26 and passed on both candidates when the `nonexistent.invalid` fixture bypassed the proxy. The original run therefore has three failures before the retries.
+- All seven plain Apache WebDAV checks passed.
