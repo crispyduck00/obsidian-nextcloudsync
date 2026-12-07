@@ -16,5 +16,9 @@ The apply step checks skipped local bytes against the preview. If a file changed
 | Integrated fix on Nextcloud 35.0.2.2, Group Folders 23.0.2 | 113 distinct cases passed, including 47 Mirror cases, six Team Folder cases, Watch, Push, manual sync, versions and plugin file handling |
 | Integrated fix, full unit run | 3,914 passed, six existing skips. Type checks, lint, secret scan and matching builds passed. |
 | Plain Apache WebDAV | Seven passed on both RC25 and the candidate |
+| Native Obsidian desktop | 34 tests in 12 specifications passed |
+| Native Obsidian on Android 13 | 39 tests in 13 specifications passed |
 
-The new live regression verifies the local edit survives Mirror, the next automatic sync uploads it under the same Nextcloud file ID, and the next run performs no transfers. The server runs use simulated Obsidian clients. Native Obsidian on desktop and Android is a separate acceptance check. Verify the upgrade from the standalone 0.1.1 release before publishing stable 0.2.0.
+The new live regression verifies the local edit survives Mirror, the next automatic sync uploads it under the same Nextcloud file ID, and the next run performs no transfers. The headless server runs use simulated Obsidian clients. [The native run](https://github.com/crispyduck00/obsidian-nextcloudsync/actions/runs/47819213314) uses the same candidate tree (`7843d24ee94c8255c41b7a5b060d9621bc3c9c5b`) plus its temporary CI workflow. Verify the upgrade from the standalone 0.1.1 release before publishing stable 0.2.0.
+
+`Fast-Nextcloud-Sync-0.2.0-rc.26-Testpaket.zip` SHA-256 is `e5e89a8f80839ba963d53d0f6d1dc0d2385bc117fdc1306031bc45c1a820c3ba`. The product manifest keeps the `fast-nextcloud-sync` ID and uses `crispyduck00` as the author.

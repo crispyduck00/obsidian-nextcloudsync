@@ -4,7 +4,11 @@
 
 ## Current candidate status
 
-**RC25 (`0.2.0-rc.25`) is the manual test candidate.** Sync now detects external replacements of tracked files up to 20 MiB when size and modification time match the saved index. The normal conflict strategy applies. [RC25 verification and manual package](RC25-VALIDATION.md)
+**RC26 (`0.2.0-rc.26`) is the manual test candidate for the regular sync line.** Mirror from remote verifies skipped local content again when applying its preview. [Independent fix](https://github.com/crispyduck00/obsidian-nextcloudsync/pull/47) · [Verification and manual package](RC26-MIRROR-VALIDATION.md)
+
+## RC25 validation history
+
+RC25 (`0.2.0-rc.25`) added detection of external replacements of tracked files up to 20 MiB in Sync now when size and modification time match the saved index. The normal conflict strategy applies. [RC25 verification and manual package](RC25-VALIDATION.md)
 
 ## RC24 validation history
 
