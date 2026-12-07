@@ -1,11 +1,11 @@
 // [SPEC:MWM-4] Watch mode runs on a real Android device: only a real device shows that Obsidian's Android WebView
 // delivers vault events and exposes navigator.connection.type.
-// "Sync now" is never pressed, so a note reaches the server only via the plugin's vault-event listeners;
+// After the initial manual sync, the test note reaches the server only via the plugin's vault-event listeners.
 // "Wi-Fi only" is off so the result does not depend on the device's network.
 import { browser, expect } from '@wdio/globals';
 import type { TFile } from 'obsidian';
 import { requireAndroidEnv, requireEnvOrSkip } from '../support/env';
-import { seedConnection } from '../support/plugin';
+import { establishInitialSync, seedConnection } from '../support/plugin';
 import { RemoteProbe } from '../support/webdav';
 
 describe('[SPEC:MWM-4] b-3 — watch mode on a real Android device', function () {
@@ -30,6 +30,7 @@ describe('[SPEC:MWM-4] b-3 — watch mode on a real Android device', function ()
   it('pushes a new note to the server without "Sync now"', async function () {
     const v = requireAndroidEnv().values;
     await seedConnection(v.NEXTCLOUD_SERVER_URL, v.NEXTCLOUD_USER, v.NEXTCLOUD_PASSWORD);
+    await establishInitialSync();
 
     await browser.executeObsidian(async ({ app }) => {
       const plugin = (app as never as { plugins: { plugins: Record<string, {

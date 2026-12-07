@@ -4,7 +4,7 @@
 // signal to Obsidian's WebView. The 5-minute cooldown is bypassed by pushing the recorded last-sync time into the past.
 import { browser, expect } from '@wdio/globals';
 import { requireAndroidEnv, requireEnvOrSkip } from '../support/env';
-import { seedConnection } from '../support/plugin';
+import { establishInitialSync, seedConnection } from '../support/plugin';
 import { suspend } from '../support/android';
 
 const env = requireAndroidEnv();
@@ -40,14 +40,13 @@ describe('[SPEC:RSY-1] b-3 — returning to the app runs a sync', function () {
   it('syncs on return when the last sync is older than the cooldown', async function () {
     const v = env.values;
     await seedConnection(v.NEXTCLOUD_SERVER_URL, v.NEXTCLOUD_USER, v.NEXTCLOUD_PASSWORD);
+    await establishInitialSync();
 
     // Put the recorded last-sync time six minutes back, outside the five-minute cooldown.
-    const before = await browser.executeObsidian(async ({ app }) => {
+    const before = await browser.executeObsidian(({ app }) => {
       const plugin = (app as never as { plugins: { plugins: Record<string, {
-        initSyncEngine?: () => Promise<unknown>;
         syncEngine?: { getLastSyncTime(): number };
       }> } }).plugins.plugins['nextcloud-sync'];
-      await plugin.initSyncEngine?.();
       const engine = plugin.syncEngine as unknown as {
         opts: { stateDB: { setLastSyncTime(t: number): void; getLastSyncTime(): number } };
       };
