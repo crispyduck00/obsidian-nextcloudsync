@@ -1,0 +1,35 @@
+name: Regular FNS native acceptance
+on:
+  push:
+    branches: [validation/rc25-regular-native]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run existing desktop checks
+        run: |
+          mkdir -p specs
+          bash tests/docker/run.sh b2
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Load the test runner's Android prerequisites
+        run: |
+          if ! grep -qw binder /proc/filesystems; then
+            sudo modprobe binder_linux
+          fi
+          sudo apparmor_parser -r tests/docker/redroid/apparmor.profile
+      - name: Run existing Android checks
+        run: |
+          mkdir -p specs
+          bash tests/docker/run.sh b3
