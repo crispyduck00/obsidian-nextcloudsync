@@ -1,0 +1,23 @@
+name: RC25 native Android control
+on:
+  push:
+    branches: [validation/rc25-android-control]
+permissions:
+  contents: read
+jobs:
+  android-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run the original Android Watch and resume checks
+        run: |
+          if ! grep -qw binder /proc/filesystems; then
+            sudo modprobe binder_linux
+          fi
+          sudo apparmor_parser -r tests/docker/redroid/apparmor.profile
+          mkdir -p specs
+          sed -i "/^  specs:/c\  specs: ['./tests/b3-android-ui/scenarios/mobileWatch.b3.test.ts', './tests/b3-android-ui/scenarios/resumeSync.b3.test.ts']," wdio.android.conf.mts
+          bash tests/docker/run.sh b3
